@@ -1,17 +1,16 @@
-import { Outlet } from "react-router-dom";
+import { Outlet, useNavigate } from "react-router-dom";
 import Navbar from "../components/Common/CommonNavbar";
-import {useAuth} from "../contexts/AuthContext";
+import { useAuth } from "../contexts/AuthContext";
 import Footer from "../components/Footer";
 import PageTransitionLoader from "../components/PageTransitionLoader";
-import {Link, useNavigate} from 'react-router-dom';
 
 const Layout = () => {
   const navigate = useNavigate();
-  const {isAuthenticated, isProvider, isSeeker, profile} = useAuth();
+  const { isAuthenticated, isProvider, isSeeker, profile } = useAuth();
 
-   const handleHomeClick = (e) => {
+  const handleHomeClick = (e) => {
     e.preventDefault();
-    
+
     if (isAuthenticated) {
       if (isSeeker) {
         navigate("/user/home");
@@ -31,9 +30,9 @@ const Layout = () => {
   };
 
   return (
-    <div className="flex flex-col min-h-screen w-full">
+    <div className="flex min-h-screen w-full flex-col bg-bg text-ink">
       <Navbar onHomeClick={handleHomeClick} />
-      <main className="flex-grow w-full">
+      <main id="main" className="w-full flex-grow">
         <PageTransitionLoader>
           <Outlet />
         </PageTransitionLoader>

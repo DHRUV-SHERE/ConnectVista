@@ -1,3 +1,4 @@
+const logger = require('../utils/logger');
 // services/geocodingService.js
 const axios = require('axios');
 
@@ -10,7 +11,7 @@ class GeocodingService {
 
   async geocodeWithOpenStreetMap(addressString, retryCount = 0) {
     try {
-      console.log(`Geocoding address with OpenStreetMap (attempt ${retryCount + 1}): ${addressString}`);
+      logger.debug(`Geocoding address with OpenStreetMap (attempt ${retryCount + 1}): ${addressString}`);
 
       // Using axios directly for better control over timeout
       const encodedAddress = encodeURIComponent(addressString);
@@ -35,11 +36,11 @@ class GeocodingService {
 
       return null;
     } catch (error) {
-      console.error(`OpenStreetMap geocoding error (attempt ${retryCount + 1}):`, error.code);
+      logger.error(`OpenStreetMap geocoding error (attempt ${retryCount + 1}):`, error.code);
 
       // Retry on timeout or network errors
       if (retryCount < this.maxRetries && (error.code === 'ETIMEDOUT' || error.code === 'ECONNABORTED' || error.code === 'ENOTFOUND' || error.code === 'ECONNRESET')) {
-        console.log(`Retrying OpenStreetMap geocoding in 2 seconds...`);
+        logger.debug(`Retrying OpenStreetMap geocoding in 2 seconds...`);
         await this.sleep(2000); // Wait 2 seconds before retry
         return this.geocodeWithOpenStreetMap(addressString, retryCount + 1);
       }
@@ -59,15 +60,15 @@ class GeocodingService {
 
       // Fallback to Google Maps if available and OpenStreetMap returned no results
       if (this.googleApiKey) {
-        console.log('OpenStreetMap returned no results, trying Google Maps...');
+        logger.debug('OpenStreetMap returned no results, trying Google Maps...');
         return await this.geocodeWithGoogle(addressString);
       }
 
       // If no results from any provider, return null
-      console.log('No geocoding results found from any provider');
+      logger.debug('No geocoding results found from any provider');
       return null;
     } catch (error) {
-      console.error('All geocoding providers failed:', error.message);
+      logger.error('All geocoding providers failed:', error.message);
 
       // Return null to trigger fallback to default coordinates
       return null;
@@ -94,7 +95,7 @@ class GeocodingService {
       }
       throw new Error('Google geocoding returned no results');
     } catch (error) {
-      console.error('Google geocoding error:', error);
+      logger.error('Google geocoding error:', { error: error.message });
       throw error;
     }
   }
@@ -102,7 +103,7 @@ class GeocodingService {
   // Generate approximate coordinates based on PIN code (India)
   async geocodeByPinCode(pinCode) {
     try {
-      console.log(`Trying to geocode by PIN code: ${pinCode}`);
+      logger.debug(`Trying to geocode by PIN code: ${pinCode}`);
 
       // Common Indian city coordinates for fallback based on major cities/areas
       const pinCodeRegions = {
@@ -147,7 +148,7 @@ class GeocodingService {
       const prefix = pinCode.substring(0, 3);
       if (pinCodeRegions[prefix]) {
         const region = pinCodeRegions[prefix];
-        console.log(`Found approximate coordinates for PIN code region ${prefix}:`, region);
+        logger.debug(`Found approximate coordinates for PIN code region ${prefix}:`, region);
         return {
           latitude: region.lat,
           longitude: region.lng,
@@ -157,7 +158,7 @@ class GeocodingService {
       }
 
       // Default center of India if no specific region found
-      console.log(`No specific region found for PIN code ${pinCode}, using default India coordinates`);
+      logger.debug(`No specific region found for PIN code ${pinCode}, using default India coordinates`);
       return {
         latitude: 22.7196,
         longitude: 75.8577,
@@ -165,7 +166,7 @@ class GeocodingService {
         source: 'india-default'
       };
     } catch (error) {
-      console.error('PIN code geocoding error:', error);
+      logger.error('PIN code geocoding error:', { error: error.message });
       throw error;
     }
   }
@@ -183,7 +184,7 @@ class GeocodingService {
 
       const addressString = addressPartsArray.join(', ');
 
-      console.log(`Geocoding full address: ${addressString}`);
+      logger.debug(`Geocoding full address: ${addressString}`);
 
       // Try geocoding the full address
       let result = await this.geocodeAddress(addressString);
@@ -191,7 +192,7 @@ class GeocodingService {
       if (result) {
         // Validate the geocoding result
         this.validateGeocodeResult(result, addressString);
-        console.log(`Geocoded result: lat=${result.latitude}, lng=${result.longitude}`);
+        logger.debug(`Geocoded result: lat=${result.latitude}, lng=${result.longitude}`);
 
         return {
           type: 'Point',
@@ -200,7 +201,7 @@ class GeocodingService {
       }
 
       // If full address geocoding failed, try just city + state + PIN
-      console.log('Full address geocoding failed, trying simplified address...');
+      logger.debug('Full address geocoding failed, trying simplified address...');
       const simplifiedParts = [];
       if (addressParts.city) simplifiedParts.push(addressParts.city);
       if (addressParts.state) simplifiedParts.push(addressParts.state);
@@ -211,7 +212,7 @@ class GeocodingService {
       result = await this.geocodeAddress(simplifiedAddress);
 
       if (result) {
-        console.log(`Simplified geocoded result: lat=${result.latitude}, lng=${result.longitude}`);
+        logger.debug(`Simplified geocoded result: lat=${result.latitude}, lng=${result.longitude}`);
         return {
           type: 'Point',
           coordinates: [result.longitude, result.latitude]
@@ -220,11 +221,11 @@ class GeocodingService {
 
       // If still failed, try PIN code based geocoding
       if (addressParts.pinCode) {
-        console.log('Address geocoding failed, trying PIN code based coordinates...');
+        logger.debug('Address geocoding failed, trying PIN code based coordinates...');
         result = await this.geocodeByPinCode(addressParts.pinCode);
 
         if (result) {
-          console.log(`PIN code geocoded result: lat=${result.latitude}, lng=${result.longitude}`);
+          logger.debug(`PIN code geocoded result: lat=${result.latitude}, lng=${result.longitude}`);
           return {
             type: 'Point',
             coordinates: [result.longitude, result.latitude]
@@ -233,17 +234,17 @@ class GeocodingService {
       }
 
       // Final fallback: use default coordinates (Ahmedabad - user's location)
-      console.warn('All geocoding methods failed, using default coordinates for Ahmedabad');
+      logger.warn('All geocoding methods failed, using default coordinates for Ahmedabad');
       return {
         type: 'Point',
         coordinates: [72.5714, 23.0225] // Default to Ahmedabad coordinates
       };
     } catch (error) {
-      console.error('Failed to get coordinates:', error.message);
+      logger.error('Failed to get coordinates:', error.message);
 
       // Return default coordinates instead of throwing error
       // This allows signup to continue even if geocoding fails
-      console.warn('Geocoding completely failed, using default coordinates for Ahmedabad');
+      logger.warn('Geocoding completely failed, using default coordinates for Ahmedabad');
       return {
         type: 'Point',
         coordinates: [72.5714, 23.0225] // Default to Ahmedabad coordinates

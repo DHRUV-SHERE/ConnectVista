@@ -1,3 +1,5 @@
+const logger = require('../utils/logger');
+const { escapeRegex, parsePagination } = require('../utils/pagination');
 const ServiceProvider = require('../models/ServiceProvider');
 const ProviderService = require('../models/ProviderService');
 const ProviderSchedule = require('../models/ProviderSchedule');
@@ -5,11 +7,22 @@ const Service = require('../models/Service');
 const User = require('../models/User');
 const geocodingService = require('../services/geocodingService');
 
+// Adds flat latitude/longitude next to the GeoJSON [lng, lat] pair (null when unset or placeholder 0,0)
+const withLatLng = (doc) => {
+  if (!doc) return doc;
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  const c = obj.businessAddress && obj.businessAddress.coordinates && obj.businessAddress.coordinates.coordinates;
+  const valid = Array.isArray(c) && c.length === 2 && !(c[0] === 0 && c[1] === 0);
+  obj.latitude = valid ? c[1] : null;
+  obj.longitude = valid ? c[0] : null;
+  return obj;
+};
+
 // Get provider profile
 const getProviderProfile = async (req, res) => {
   try {
-    console.log('=== GET PROVIDER PROFILE ===');
-    console.log('User ID:', req.user.id);
+    logger.debug('=== GET PROVIDER PROFILE ===');
+    logger.debug('User ID:', req.user.id);
 
     // Find provider
     const provider = await ServiceProvider.findOne({ userId: req.user.id });
@@ -35,14 +48,14 @@ const getProviderProfile = async (req, res) => {
     res.json({
       success: true,
       data: {
-        provider,
+        provider: withLatLng(provider),
         services: providerService ? [providerService] : [],
         schedule: providerSchedule
       }
     });
 
   } catch (error) {
-    console.error('Get provider profile error:', error);
+    logger.error('Get provider profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch provider profile'
@@ -52,9 +65,9 @@ const getProviderProfile = async (req, res) => {
 
 const updateProviderProfile = async (req, res) => {
   try {
-    console.log('=== UPDATE PROVIDER PROFILE ===');
-    console.log('User ID:', req.user.id);
-    console.log('Update data:', req.body);
+    logger.debug('=== UPDATE PROVIDER PROFILE ===');
+    logger.debug('User ID:', req.user.id);
+    logger.debug('Update data:', req.body);
 
     const {
       businessName,
@@ -84,7 +97,7 @@ const updateProviderProfile = async (req, res) => {
         type: 'Point',
         coordinates: businessAddress.coordinates.coordinates
       };
-      console.log('Using provided coordinates:', coordinates);
+      logger.debug('Using provided coordinates:', coordinates);
     } 
     // If provider exists and has valid coordinates, keep them
     else if (provider && provider.businessAddress && provider.businessAddress.coordinates && 
@@ -93,15 +106,15 @@ const updateProviderProfile = async (req, res) => {
         type: 'Point',
         coordinates: provider.businessAddress.coordinates
       };
-      console.log('Keeping existing coordinates:', coordinates);
+      logger.debug('Keeping existing coordinates:', coordinates);
     }
     // Only geocode if creating new profile AND no coordinates provided
     else if (businessAddress && !provider && businessAddress.city && businessAddress.state && businessAddress.pinCode) {
       try {
         coordinates = await geocodingService.getCoordinatesFromAddress(businessAddress);
-        console.log('Geocoded coordinates:', coordinates);
+        logger.debug('Geocoded coordinates:', coordinates);
       } catch (geocodeError) {
-        console.warn('Geocoding failed during initial profile creation:', geocodeError.message);
+        logger.warn('Geocoding failed during initial profile creation:', geocodeError.message);
         // Allow profile creation with default [0,0] - don't block signup
         coordinates = { type: 'Point', coordinates: [0, 0] };
       }
@@ -181,7 +194,7 @@ const updateProviderProfile = async (req, res) => {
     }
 
     await provider.save();
-    console.log('Provider profile saved:', provider);
+    logger.debug('Provider profile saved:', provider);
 
     // Update services if provided
     if (services && Array.isArray(services)) {
@@ -194,7 +207,7 @@ const updateProviderProfile = async (req, res) => {
 
         // Find existing service with similar name (case-insensitive)
         let serviceDoc = await Service.findOne({
-          name: { $regex: new RegExp(`^${service.name.trim()}$`, 'i') }
+          name: { $regex: new RegExp('^' + escapeRegex(String(service.name).trim()) + '$', 'i') }
         });
 
         if (!serviceDoc) {
@@ -269,18 +282,17 @@ const updateProviderProfile = async (req, res) => {
       success: true,
       message: provider.isNew ? 'Profile created successfully' : 'Profile updated successfully',
       data: {
-        provider: updatedProvider,
+        provider: withLatLng(updatedProvider),
         services: updatedServices,
         schedule: updatedSchedule
       }
     });
 
   } catch (error) {
-    console.error('Update provider profile error:', error);
+    logger.error('Update provider profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update provider profile',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
@@ -328,8 +340,8 @@ function mapToValidCategory(category) {
 // Upload business images
 const uploadBusinessImages = async (req, res) => {
   try {
-    console.log('=== UPLOAD BUSINESS IMAGES ===');
-    console.log('Files received:', req.files);
+    logger.debug('=== UPLOAD BUSINESS IMAGES ===');
+    logger.debug('Files received:', req.files);
 
     const provider = await ServiceProvider.findOne({ userId: req.user.id });
 
@@ -373,11 +385,10 @@ const uploadBusinessImages = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Upload images error:', error);
+    logger.error('Upload images error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to upload images',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
@@ -417,9 +428,9 @@ const deleteBusinessImage = async (req, res) => {
     if (imageToDelete.publicId) {
       try {
         await cloudinary.uploader.destroy(imageToDelete.publicId);
-        console.log('Deleted image from Cloudinary:', imageToDelete.publicId);
+        logger.debug('Deleted image from Cloudinary:', imageToDelete.publicId);
       } catch (cloudinaryError) {
-        console.error('Cloudinary delete error:', cloudinaryError);
+        logger.error('Cloudinary delete error:', cloudinaryError);
         // Continue even if Cloudinary deletion fails
       }
     }
@@ -437,7 +448,7 @@ const deleteBusinessImage = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Delete image error:', error);
+    logger.error('Delete image error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to delete image'
@@ -449,9 +460,9 @@ const deleteBusinessImage = async (req, res) => {
 // Update provider services only
 const updateProviderServices = async (req, res) => {
   try {
-    console.log('=== UPDATE PROVIDER SERVICES ===');
-    console.log('User ID:', req.user.id);
-    console.log('Service data:', req.body);
+    logger.debug('=== UPDATE PROVIDER SERVICES ===');
+    logger.debug('User ID:', req.user.id);
+    logger.debug('Service data:', req.body);
 
     const {
       categoryKey,
@@ -505,17 +516,16 @@ const updateProviderServices = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update provider services error:', error);
+    logger.error('Update provider services error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update services',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
 const getNearbyProviders = async (req, res) => {
   try {
-    console.log('=== GET NEARBY PROVIDERS ===');
+    logger.debug('=== GET NEARBY PROVIDERS ===');
     
     const { 
       latitude, 
@@ -537,27 +547,20 @@ const getNearbyProviders = async (req, res) => {
 
     const userLat = parseFloat(latitude);
     const userLng = parseFloat(longitude);
-    const maxDistance = parseFloat(radius) * 1000; // Convert km to meters
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng) || Math.abs(userLat) > 90 || Math.abs(userLng) > 180) {
+      return res.status(400).json({ success: false, message: 'Invalid coordinates' });
+    }
+    const radiusKm = Math.min(Math.max(parseFloat(radius) || 10, 1), 100);
+    const maxDistance = radiusKm * 1000; // meters
 
-    // Build query
-    const query = { 
-      isVerified: true,
-      'businessAddress.coordinates': {
-        $near: {
-          $geometry: {
-            type: 'Point',
-            coordinates: [userLng, userLat]
-          },
-          $maxDistance: maxDistance
-        }
-      }
-    };
+    // Base filter (the $geoNear stage supplies the geo constraint itself)
+    const query = { isVerified: true };
 
     // Add service filter if provided
     if (service) {
       // This would require a more complex query with service joining
       // For now, we'll search in provider's services array
-      query['languages'] = { $regex: service, $options: 'i' };
+      query['languages'] = { $regex: escapeRegex(service), $options: 'i' };
     }
 
     // Add rating filter
@@ -570,7 +573,7 @@ const getNearbyProviders = async (req, res) => {
       query.startingPrice = { $lte: parseFloat(maxPrice) };
     }
 
-    const skip = (page - 1) * limit;
+    const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 20, maxLimit: 50 });
 
     // Get nearby providers with distance calculation
     const providers = await ServiceProvider.aggregate([
@@ -617,33 +620,147 @@ const getNearbyProviders = async (req, res) => {
           businessImages: 1,
           isVerified: 1,
           distance: { $divide: ['$distance', 1000] }, // Convert to km
+          latitude: { $arrayElemAt: ['$businessAddress.coordinates.coordinates', 1] },
+          longitude: { $arrayElemAt: ['$businessAddress.coordinates.coordinates', 0] },
           schedule: 1
         }
       },
       { $skip: skip },
-      { $limit: parseInt(limit) }
+      { $limit: limitNum }
     ]);
 
-    // Get total count
-    const total = await ServiceProvider.countDocuments(query);
+    // Get total count ($near is not allowed in countDocuments, so use $geoWithin)
+    const total = await ServiceProvider.countDocuments({
+      ...query,
+      'businessAddress.coordinates': {
+        $geoWithin: { $centerSphere: [[userLng, userLat], maxDistance / 6378100] }
+      }
+    });
 
     res.json({
       success: true,
       data: providers,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page: pageNum,
+        limit: limitNum,
         total,
-        pages: Math.ceil(total / limit)
+        pages: Math.ceil(total / limitNum)
       }
     });
 
   } catch (error) {
-    console.error('Get nearby providers error:', error);
+    logger.error('Get nearby providers error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch nearby providers'
     });
+  }
+};
+
+const Booking = require('../models/Booking');
+const Review = require('../models/Review');
+
+// Get provider dashboard stats
+const getProviderDashboardStats = async (req, res) => {
+  try {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id });
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider not found' });
+    }
+
+    const providerId = provider._id;
+
+    // Get current month and last month dates
+    const now = new Date();
+    const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+
+    const [
+      totalServices,
+      activeBookings,
+      lastMonthServices,
+      currentMonthRevenue,
+      lastMonthRevenue
+    ] = await Promise.all([
+      Booking.countDocuments({ providerId, status: 'completed' }),
+      Booking.countDocuments({ providerId, status: { $in: ['pending', 'accepted', 'confirmed', 'in-progress'] } }),
+      Booking.countDocuments({ providerId, status: 'completed', createdAt: { $gte: startOfLastMonth, $lte: endOfLastMonth } }),
+      Booking.aggregate([
+        { $match: { providerId, status: 'completed', createdAt: { $gte: startOfCurrentMonth } } },
+        { $group: { _id: null, total: { $sum: '$totalPrice' } } }
+      ]),
+      Booking.aggregate([
+        { $match: { providerId, status: 'completed', createdAt: { $gte: startOfLastMonth, $lte: endOfLastMonth } } },
+        { $group: { _id: null, total: { $sum: '$totalPrice' } } }
+      ])
+    ]);
+
+    const currRev = currentMonthRevenue[0]?.total || 0;
+    const lastRev = lastMonthRevenue[0]?.total || 0;
+    const revChange = lastRev === 0 ? 100 : ((currRev - lastRev) / lastRev) * 100;
+
+    const servicesChange = lastMonthServices === 0 ? 100 : ((totalServices - lastMonthServices) / lastMonthServices) * 100;
+
+    res.json({
+      success: true,
+      data: {
+        totalServices: {
+          value: totalServices,
+          change: `${servicesChange >= 0 ? '+' : ''}${servicesChange.toFixed(1)}%`,
+          trend: servicesChange >= 0 ? 'up' : 'down'
+        },
+        activeBookings: {
+          value: activeBookings,
+          change: '+0%', // Can be calculated vs last month if needed
+          trend: 'up'
+        },
+        rating: {
+          value: provider.rating?.average || 0,
+          change: '+0.0', // Can be calculated vs last month if needed
+          trend: 'up'
+        },
+        monthlyRevenue: {
+          value: `₹${currRev}`,
+          change: `${revChange >= 0 ? '+' : ''}${revChange.toFixed(1)}%`,
+          trend: revChange >= 0 ? 'up' : 'down'
+        }
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+const getRecentServices = async (req, res) => {
+  try {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id });
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider not found' });
+    }
+
+    const bookings = await Booking.find({ providerId: provider._id })
+      .populate('seekerId', 'name')
+      .populate('serviceId', 'name')
+      .sort({ createdAt: -1 })
+      .limit(10);
+
+    const formattedBookings = bookings.map(b => ({
+      id: b._id,
+      customer: b.seekerId?.name || 'Unknown Customer',
+      service: b.serviceId?.name || 'General Service',
+      date: new Date(b.bookingDate).toLocaleDateString(),
+      time: b.bookingTime,
+      status: b.status,
+      amount: `₹${b.totalPrice}`
+    }));
+
+    res.json({
+      success: true,
+      data: formattedBookings
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
@@ -653,5 +770,7 @@ module.exports = {
   updateProviderServices,
   uploadBusinessImages,
   deleteBusinessImage,
-  getNearbyProviders
+  getNearbyProviders,
+  getProviderDashboardStats,
+  getRecentServices
 };

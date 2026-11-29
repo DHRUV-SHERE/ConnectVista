@@ -1,501 +1,318 @@
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Moon, Sun, Menu, X, User, Bell, MessageSquare } from "lucide-react";
-import { useTheme } from "../../contexts/ThemeContext";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import {
+  Menu, X, User, Bell, LogOut, Home, Compass, CalendarCheck, FileText, Info, Mail, CheckCheck,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSocket } from "../../contexts/SocketContext";
-import { useState, useRef, useEffect } from "react";
+import { useAuth } from "../../contexts/AuthContext";
 import { serviceAPI } from "../../services/serviceAPI";
 import resources from "../../resources";
+import ThemeToggle from "../Common/ThemeToggle";
+import { Skeleton, cx } from "../ui";
 
-const Navbar = () => {
-  const { theme, toggleTheme } = useTheme();
-  const { unreadCount, setInitialUnreadCount, updateUnreadCount } = useSocket();
-  const location = useLocation();
+const primaryLinks = [
+  { to: "/user/home", label: "Home", icon: Home },
+  { to: "/user/services", label: "Services", icon: Compass },
+  { to: "/user/bookings", label: "Bookings", icon: CalendarCheck },
+  { to: "/user/invoices", label: "Invoices", icon: FileText },
+];
+const secondaryLinks = [
+  { to: "/user/about", label: "About", icon: Info },
+  { to: "/user/contact", label: "Contact", icon: Mail },
+];
+const bottomLinks = [
+  primaryLinks[0],
+  primaryLinks[1],
+  primaryLinks[2],
+  { to: "/user/notifications", label: "Alerts", icon: Bell, badge: true },
+  { to: "/user/profile", label: "Profile", icon: User },
+];
+
+const timeAgo = (d) => {
+  const s = Math.floor((Date.now() - new Date(d)) / 1000);
+  if (s < 60) return "Just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+};
+
+const UserBrand = () => (
+  <Link to="/user/home" className="flex shrink-0 items-center gap-2.5 rounded-lg" aria-label="ConnectVista home">
+    <img src={resources.Logo.src} alt="" width="32" height="32" className="size-8 object-contain" />
+    <span className="font-display text-[1.3rem] font-bold tracking-tight text-ink">
+      Connect<span className="text-brand">Vista</span>
+    </span>
+  </Link>
+);
+
+const UnreadDot = ({ count }) =>
+  count > 0 ? (
+    <span className="tnum absolute -right-0.5 -top-0.5 grid min-w-[1.1rem] place-items-center rounded-full bg-brand-solid px-1 text-[0.65rem] font-semibold leading-[1.1rem] text-on-brand">
+      {count > 99 ? "99+" : count}
+    </span>
+  ) : null;
+
+function NotificationsPopover({ unreadCount, setInitialUnreadCount, updateUnreadCount }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState(null); // null = loading
+  const [error, setError] = useState(false);
+  const wrap = useRef(null);
   const navigate = useNavigate();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [hoverTimeout, setHoverTimeout] = useState(null);
-  const [notifications, setNotifications] = useState([]);
-  const notificationsRef = useRef(null);
 
-  // Fetch unread count on mount
+  const load = useCallback(async () => {
+    setError(false);
+    setItems(null);
+    try {
+      const res = await serviceAPI.getNotifications({ limit: 5 });
+      if (res.success) setItems(res.data.notifications || []);
+      else setError(true);
+    } catch {
+      setError(true);
+    }
+  }, []);
+
+  // initial unread count
   useEffect(() => {
-    const fetchUnreadCount = async () => {
-      try {
-        const response = await serviceAPI.getUnreadCount();
-        if (response.success) {
-          setInitialUnreadCount(response.data.unreadCount);
-        }
-      } catch (error) {
-        console.error('Failed to fetch unread count:', error);
-      }
-    };
-    fetchUnreadCount();
+    serviceAPI
+      .getUnreadCount()
+      .then((res) => res.success && setInitialUnreadCount(res.data.unreadCount))
+      .catch((e) => console.error("Failed to fetch unread count:", e));
   }, [setInitialUnreadCount]);
 
-  // Fetch notifications when dropdown opens
+  useEffect(() => { if (open) load(); }, [open, load]);
+
   useEffect(() => {
-    if (notificationsOpen) {
-      const fetchNotifications = async () => {
-        try {
-          const response = await serviceAPI.getNotifications({ limit: 5 });
-          if (response.success) {
-            setNotifications(response.data.notifications);
-          }
-        } catch (error) {
-          console.error('Failed to fetch notifications:', error);
-        }
-      };
-      fetchNotifications();
-    }
-  }, [notificationsOpen]);
+    if (!open) return undefined;
+    const onDown = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
-  const navLinks = [
-    { to: "/user/home", label: "Home" },
-    { to: "/user/services", label: "Services" },
-    { to: "/user/bookings", label: "Bookings" },
-    { to: "/user/about", label: "About" },
-    { to: "/user/contact", label: "Contact" },
-  ];
-
-  const isActive = (path) => location.pathname === path;
-
-  // Handle hover on desktop
-  const handleMouseEnter = () => {
-    if (window.innerWidth >= 768) { // Desktop only
-      const timeout = setTimeout(() => {
-        setNotificationsOpen(true);
-      }, 200); // Small delay for better UX
-      setHoverTimeout(timeout);
-    }
-  };
-
-  const handleMouseLeave = () => {
-    if (hoverTimeout) {
-      clearTimeout(hoverTimeout);
-      setHoverTimeout(null);
-    }
-    
-    // Delay closing for better UX (allows moving cursor to dropdown)
-    setTimeout(() => {
-      if (window.innerWidth >= 768 && notificationsOpen) {
-        // Check if mouse is still over the button or dropdown
-        if (!notificationsRef.current?.contains(document.activeElement)) {
-          setNotificationsOpen(false);
-        }
-      }
-    }, 100);
-  };
-
-  // Handle click - navigate to notifications page
-  const handleNotificationClick = () => {
-    // Clear any pending hover timeout
-    if (hoverTimeout) {
-      clearTimeout(hoverTimeout);
-      setHoverTimeout(null);
-    }
-    
-    if (window.innerWidth < 768) {
-      // On mobile, navigate directly
-      navigate("/user/notifications");
-      setMobileMenuOpen(false);
-    } else {
-      // On desktop, only navigate if dropdown is not open
-      if (!notificationsOpen) {
-        navigate("/user/notifications");
+  const markRead = async (n) => {
+    setOpen(false);
+    if (!n.isRead) {
+      try {
+        await serviceAPI.markNotificationAsRead(n._id);
+        const res = await serviceAPI.getUnreadCount();
+        if (res.success) updateUnreadCount(res.data.unreadCount);
+      } catch (e) {
+        console.error("Failed to mark notification as read:", e);
       }
     }
+    navigate("/user/notifications");
   };
 
-  // Handle notification item click
-  const handleNotificationItemClick = async (notificationId) => {
-    try {
-      await serviceAPI.markNotificationAsRead(notificationId);
-      const response = await serviceAPI.getUnreadCount();
-      if (response.success) {
-        updateUnreadCount(response.data.unreadCount);
-      }
-      setNotifications(prev => 
-        prev.map(n => n._id === notificationId ? { ...n, isRead: true } : n)
-      );
-    } catch (error) {
-      console.error('Failed to mark notification as read:', error);
-    }
-    setNotificationsOpen(false);
-  };
-
-  // Mark all as read
-  const handleMarkAllAsRead = async () => {
+  const markAll = async () => {
     try {
       await serviceAPI.markAllNotificationsAsRead();
       updateUnreadCount(0);
-      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
-    } catch (error) {
-      console.error('Failed to mark all as read:', error);
+      setItems((prev) => prev?.map((n) => ({ ...n, isRead: true })) ?? prev);
+    } catch (e) {
+      console.error("Failed to mark all as read:", e);
     }
   };
 
-  // Close notifications dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (notificationsRef.current && !notificationsRef.current.contains(event.target)) {
-        setNotificationsOpen(false);
-        if (hoverTimeout) {
-          clearTimeout(hoverTimeout);
-          setHoverTimeout(null);
-        }
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      if (hoverTimeout) {
-        clearTimeout(hoverTimeout);
-      }
-    };
-  }, [notificationsOpen, hoverTimeout]);
-
-  // Close mobile menu when opening notifications
-  useEffect(() => {
-    if (notificationsOpen && mobileMenuOpen) {
-      setMobileMenuOpen(false);
-    }
-  }, [notificationsOpen, mobileMenuOpen]);
-
   return (
-    <nav
-      className="sticky top-0 z-50 w-full border-b overflow-visible"
-      style={{
-        background: "var(--overlay-bg)",
-        borderColor: "var(--border-color)",
-      }}
-    >
-      <div className="mx-auto w-full max-w-full px-3 sm:px-4 lg:px-8">
-        <div className="flex h-16 items-center justify-between">
-          {/* Logo */}
-          <Link 
-            to="/user/home" 
-            className="flex items-center space-x-2 shrink-0 max-w-[140px] sm:max-w-none cursor-pointer relative z-50"
-          >
-            <img
-              src={resources.Logo.src}
-              alt="ConnectVista Logo"
-              className="h-10 w-auto object-contain transition-all sm:h-12 md:h-16"
-              style={{ maxHeight: "64px" }}
-            />
-            <span
-              className="font-bold text-xl sm:text-2xl md:text-3xl hidden sm:block hover:underline transition-all duration-300"
-              style={{ 
-                color: "var(--text-color)", 
-                fontFamily: "ConnectVistaSecondary",
-                textDecorationColor: "var(--accent-color)"
-              }}
-            >
-              Connect
-              <span style={{ color: "var(--accent-color)" }}>Vista</span>
-            </span>
-          </Link>
+    <div ref={wrap} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"}
+        aria-expanded={open}
+        aria-haspopup="true"
+        className="relative grid size-10 place-items-center rounded-control text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink cursor-pointer"
+      >
+        <Bell size={19} aria-hidden="true" />
+        <UnreadDot count={unreadCount} />
+      </button>
 
-          {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-1 relative z-50">
-            {navLinks.map((link) => (
-              <Link
-                key={link.to}
-                to={link.to}
-                className={`px-3 py-2 rounded-md text-sm lg:text-base font-medium transition-all duration-300 cursor-pointer ${
-                  isActive(link.to)
-                    ? "text-white"
-                    : "text-[var(--text-color)] hover:bg-[var(--accent-color)] hover:bg-opacity-10"
-                } hover:underline`}
-                style={{
-                  backgroundColor: isActive(link.to)
-                    ? "var(--accent-color)"
-                    : "transparent",
-                  textDecorationColor: "var(--accent-color)",
-                  textUnderlineOffset: "4px",
-                }}
+      {open && (
+        <div className="fixed inset-x-3 top-[calc(var(--nav-h)+0.25rem)] z-[70] animate-pop overflow-hidden rounded-card border border-line bg-surface shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <h2 className="font-display text-base font-semibold text-ink">Notifications</h2>
+            {unreadCount > 0 && (
+              <button type="button" onClick={markAll} className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline cursor-pointer">
+                <CheckCheck size={15} aria-hidden="true" />Mark all read
+              </button>
+            )}
+          </div>
+          <div className="max-h-[22rem] overflow-y-auto">
+            {items === null && !error && (
+              <div className="space-y-3 p-4" aria-busy="true">
+                {[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
+              </div>
+            )}
+            {error && (
+              <div className="p-6 text-center text-sm text-ink-2">
+                Could not load notifications.{" "}
+                <button type="button" onClick={load} className="font-medium text-brand hover:underline cursor-pointer">Retry</button>
+              </div>
+            )}
+            {items?.length === 0 && <p className="p-8 text-center text-sm text-ink-2">You are all caught up.</p>}
+            {items?.map((n) => (
+              <button
+                key={n._id}
+                type="button"
+                onClick={() => markRead(n)}
+                className={cx(
+                  "flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-surface-2 cursor-pointer",
+                  !n.isRead && "bg-brand-soft/60"
+                )}
               >
-                {link.label}
-              </Link>
+                <span aria-hidden="true" className={cx("mt-1.5 size-2 shrink-0 rounded-full", n.isRead ? "bg-transparent" : "bg-brand-solid")} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-ink">{n.title}</span>
+                  <span className="mt-0.5 line-clamp-2 block text-sm text-ink-2">{n.message}</span>
+                  <span className="mt-1 block text-xs text-ink-3">{timeAgo(n.createdAt)}</span>
+                </span>
+              </button>
             ))}
           </div>
+          <Link to="/user/notifications" onClick={() => setOpen(false)} className="block border-t border-line px-4 py-3 text-center text-sm font-medium text-brand hover:bg-surface-2">
+            View all notifications
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
 
-          {/* Right Side */}
-          <div className="flex items-center space-x-1 sm:space-x-2 relative z-50">
-            {/* Notifications */}
-            <div 
-              className="relative" 
-              ref={notificationsRef}
-              onMouseEnter={handleMouseEnter}
-              onMouseLeave={handleMouseLeave}
-              style={{ zIndex: 100 }}
+const desktopLink = ({ isActive }) =>
+  cx(
+    "rounded-control px-3 py-2 text-[0.95rem] font-medium transition-colors",
+    isActive ? "bg-brand-soft text-brand-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+  );
+
+const Navbar = () => {
+  const { unreadCount, setInitialUnreadCount, updateUnreadCount } = useSocket();
+  const { logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [drawer, setDrawer] = useState(false);
+
+  useEffect(() => { setDrawer(false); }, [location.pathname]);
+
+  useEffect(() => {
+    if (!drawer) return undefined;
+    const onKey = (e) => e.key === "Escape" && setDrawer(false);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [drawer]);
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      navigate("/login");
+    } catch (error) {
+      console.error("Logout failed:", error);
+    }
+  };
+
+  return (
+    <>
+      <header className="sticky top-0 z-50 border-b border-line bg-bg/90 backdrop-blur-md">
+        <div className="container-page flex h-[var(--nav-h)] items-center justify-between gap-4">
+          <UserBrand />
+
+          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+            {[...primaryLinks, ...secondaryLinks].map((l) => (
+              <NavLink key={l.to} to={l.to} className={desktopLink}>{l.label}</NavLink>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-1">
+            <NotificationsPopover unreadCount={unreadCount} setInitialUnreadCount={setInitialUnreadCount} updateUnreadCount={updateUnreadCount} />
+            <ThemeToggle />
+            <Link
+              to="/user/profile"
+              aria-label="Profile"
+              className="ml-1 hidden h-10 items-center gap-2 rounded-control bg-brand-solid px-4 text-sm font-semibold text-on-brand shadow-sm transition-colors hover:bg-brand-strong md:inline-flex"
             >
-              <button
-                onClick={handleNotificationClick}
-                className="p-1.5 sm:p-2 rounded-full border transition relative cursor-pointer hover:scale-105 active:scale-95"
-                style={{
-                  borderColor: "var(--border-color)",
-                  backgroundColor: "var(--bg-color)",
-                  color: "var(--text-color)",
-                  zIndex: 100
-                }}
-                aria-label={`Notifications (${unreadCount} unread)`}
-              >
-                <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
-                {unreadCount > 0 && (
-                  <span 
-                    className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center text-white font-medium"
-                    style={{
-                      backgroundColor: "var(--accent-color)",
-                      fontSize: "10px"
-                    }}
-                  >
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Notifications Dropdown - Shows on hover (desktop) */}
-              {notificationsOpen && (
-                <div 
-                  className="fixed sm:absolute right-2 sm:right-0 top-16 mt-2 w-[calc(100vw-1rem)] sm:w-80 max-w-sm rounded-lg shadow-lg z-[9999] border md:block overflow-visible"
-                  style={{
-                    backgroundColor: "var(--bg-color)",
-                    borderColor: "var(--border-color)",
-                    maxHeight: "calc(100vh - 80px)",
-                    overflowY: "auto",
-                    boxShadow: "0 10px 25px rgba(0, 0, 0, 0.15)",
-                    zIndex: 9999
-                  }}
-                  onMouseEnter={handleMouseEnter}
-                  onMouseLeave={handleMouseLeave}
-                >
-                  <div className="p-3 sm:p-4 border-b" style={{ borderColor: "var(--border-color)" }}>
-                    <div className="flex justify-between items-center">
-                      <h3 className="font-bold text-base sm:text-lg" style={{ color: "var(--text-color)" }}>
-                        Notifications
-                      </h3>
-                      {unreadCount > 0 && (
-                        <button 
-                          onClick={handleMarkAllAsRead}
-                          className="text-sm sm:text-base font-medium cursor-pointer hover:underline transition-all duration-300"
-                          style={{ 
-                            color: "var(--accent-color)",
-                            textDecorationColor: "var(--accent-color)"
-                          }}
-                        >
-                          Mark all as read
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  
-                  <div className="py-2">
-                    {notifications.length > 0 ? (
-                      notifications.map((notification) => (
-                        <div 
-                          key={notification._id}
-                          className={`px-3 sm:px-4 py-2 sm:py-3 hover:opacity-90 cursor-pointer transition-all ${
-                            !notification.isRead ? 'opacity-100' : 'opacity-70'
-                          }`}
-                          style={{
-                            backgroundColor: !notification.isRead ? 'var(--accent-fade)' : 'transparent',
-                            borderBottom: '1px solid var(--border-color)'
-                          }}
-                          onClick={() => handleNotificationItemClick(notification._id)}
-                        >
-                          <div className="flex items-start gap-2 sm:gap-3">
-                            <div className="mt-0.5 sm:mt-1">
-                              <Bell className="h-3.5 w-3.5 sm:h-4 sm:w-4" style={{ color: "var(--accent-color)" }} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-medium text-sm sm:text-base" style={{ color: "var(--text-color)" }}>
-                                {notification.title}
-                              </p>
-                              <p className="text-xs sm:text-sm mt-0.5" style={{ color: "var(--text-color)", opacity: 0.7 }}>
-                                {notification.message}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="px-4 py-6 sm:py-8 text-center">
-                        <Bell className="h-8 w-8 sm:h-12 sm:w-12 mx-auto mb-2" style={{ opacity: 0.3, color: "var(--text-color)" }} />
-                        <p className="text-sm sm:text-base" style={{ color: "var(--text-color)", opacity: 0.7 }}>
-                          No notifications yet
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                  
-                  <div className="p-3 sm:p-4 border-t" style={{ borderColor: "var(--border-color)" }}>
-                    <Link 
-                      to="/user/notifications" 
-                      className="block text-center font-medium text-sm sm:text-base transition-colors cursor-pointer hover:underline"
-                      style={{ 
-                        color: "var(--accent-color)",
-                        textDecorationColor: "var(--accent-color)"
-                      }}
-                      onClick={() => {
-                        setNotificationsOpen(false);
-                        setMobileMenuOpen(false);
-                      }}
-                    >
-                      View all notifications
-                    </Link>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Theme Toggle */}
+              <User size={16} aria-hidden="true" />Profile
+            </Link>
             <button
-              onClick={toggleTheme}
-              className="p-1.5 sm:p-2 rounded-full border transition cursor-pointer hover:scale-105 active:scale-95"
-              style={{
-                borderColor: "var(--border-color)",
-                backgroundColor: "var(--bg-color)",
-                color: "var(--text-color)",
-              }}
-              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+              type="button"
+              onClick={handleLogout}
+              aria-label="Log out"
+              className="hidden size-10 place-items-center rounded-control text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger md:grid cursor-pointer"
             >
-              {theme === "light" ? (
-                <Moon className="h-4 w-4 sm:h-5 sm:w-5" />
-              ) : (
-                <Sun className="h-4 w-4 sm:h-5 sm:w-5" />
-              )}
+              <LogOut size={18} aria-hidden="true" />
             </button>
-
-            {/* Profile Button */}
-            <Link to="/user/profile" className="hidden md:block">
-              <button
-                className="px-4 py-2 lg:px-5 lg:py-2.5 rounded-lg transition flex items-center gap-2 font-medium text-sm lg:text-base cursor-pointer hover:scale-105 active:scale-95 hover:underline"
-                style={{
-                  backgroundColor: "var(--accent-color)",
-                  color: "white",
-                  textDecorationColor: "white",
-                }}
-              >
-                <User className="h-4 w-4 lg:h-5 lg:w-5" />
-                Profile
-              </button>
-            </Link>
-
-            {/* Mobile Profile Button */}
-            <Link to="/user/profile" className="md:hidden">
-              <button
-                className="p-1.5 sm:p-2.5 rounded-full transition cursor-pointer hover:scale-105 active:scale-95"
-                style={{
-                  backgroundColor: "var(--accent-color)",
-                  color: "white",
-                }}
-                aria-label="Profile"
-              >
-                <User className="h-4 w-4 sm:h-5 sm:w-5" />
-              </button>
-            </Link>
-
-            {/* Mobile Menu Toggle */}
             <button
-              onClick={() => {
-                setMobileMenuOpen(!mobileMenuOpen);
-                if (notificationsOpen) setNotificationsOpen(false);
-              }}
-              className="p-1.5 sm:p-2.5 rounded-lg md:hidden transition border ml-1 cursor-pointer hover:scale-105 active:scale-95"
-              style={{
-                backgroundColor: "var(--bg-color)",
-                borderColor: "var(--border-color)",
-                color: "var(--text-color)",
-              }}
-              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              type="button"
+              onClick={() => setDrawer(true)}
+              aria-label="Open menu"
+              aria-expanded={drawer}
+              className="grid size-10 place-items-center rounded-control text-ink-2 hover:bg-surface-2 md:hidden cursor-pointer"
             >
-              {mobileMenuOpen ? (
-                <X className="h-4 w-4 sm:h-5 sm:w-5" />
-              ) : (
-                <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
-              )}
+              <Menu size={20} aria-hidden="true" />
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Mobile Navigation */}
-        {mobileMenuOpen && (
-          <div
-            className="md:hidden py-3 space-y-1 border-t overflow-auto max-h-[calc(100vh-64px)] z-40 relative"
-            style={{ 
-              borderColor: "var(--border-color)",
-              backgroundColor: "var(--bg-color)"
-            }}
-          >
-            {navLinks.map((link) => (
-              <Link
-                key={link.to}
-                to={link.to}
-                onClick={() => setMobileMenuOpen(false)}
-                className={`block px-3 py-2.5 mx-2 rounded-lg text-sm font-medium transition-all duration-300 cursor-pointer hover:underline ${
-                  isActive(link.to)
-                    ? "text-white"
-                    : "text-[var(--text-color)] hover:bg-[var(--accent-color)] hover:bg-opacity-10"
-                }`}
-                style={{
-                  backgroundColor: isActive(link.to)
-                    ? "var(--accent-color)"
-                    : "transparent",
-                  textDecorationColor: "var(--accent-color)",
-                  textUnderlineOffset: "4px",
-                }}
-              >
-                {link.label}
-              </Link>
-            ))}
-
-            {/* Mobile Notifications Link */}
-            <div className="px-3 py-2.5 mx-2">
-              <Link 
-                to="/user/notifications" 
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex items-center gap-2 text-sm font-medium cursor-pointer hover:underline transition-all duration-300"
-                style={{ 
-                  color: "var(--text-color)",
-                  textDecorationColor: "var(--accent-color)",
-                  textUnderlineOffset: "4px",
-                }}
-              >
-                <Bell className="h-4 w-4" />
-                Notifications
-                {unreadCount > 0 && (
-                  <span 
-                    className="ml-auto w-5 h-5 rounded-full flex items-center justify-center text-white font-medium"
-                    style={{
-                      backgroundColor: "var(--accent-color)",
-                      fontSize: "10px"
-                    }}
-                  >
-                    {unreadCount}
-                  </span>
-                )}
-              </Link>
+      {drawer && (
+        <div className="fixed inset-0 z-[80] md:hidden">
+          <div className="absolute inset-0 animate-fade bg-ink/50" onClick={() => setDrawer(false)} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" aria-label="Menu" className="absolute inset-y-0 right-0 flex w-[min(20rem,88vw)] animate-pop flex-col bg-surface shadow-pop">
+            <div className="flex h-[var(--nav-h)] items-center justify-between border-b border-line px-4">
+              <span className="font-display text-lg font-semibold text-ink">Menu</span>
+              <button type="button" onClick={() => setDrawer(false)} aria-label="Close menu" className="grid size-10 place-items-center rounded-full text-ink-2 hover:bg-surface-2 cursor-pointer">
+                <X size={20} aria-hidden="true" />
+              </button>
             </div>
-
-            {/* Profile Link Mobile */}
-            <Link 
-              to="/user/profile" 
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2.5 mx-2 rounded-lg text-sm font-medium text-center transition-all duration-300 cursor-pointer hover:underline hover:scale-[1.02] active:scale-[0.98]"
-              style={{
-                backgroundColor: 'var(--accent-color)',
-                color: 'white',
-                textDecorationColor: 'white',
-                textUnderlineOffset: '4px',
-              }}
-            >
-              View Profile
-            </Link>
+            <nav aria-label="Menu" className="flex-1 overflow-y-auto p-3">
+              {[...primaryLinks, ...secondaryLinks, { to: "/user/notifications", label: "Notifications", icon: Bell }, { to: "/user/profile", label: "Profile", icon: User }].map((l) => (
+                <NavLink
+                  key={l.to}
+                  to={l.to}
+                  className={({ isActive }) => cx("flex h-12 items-center gap-3 rounded-control px-3 font-medium", isActive ? "bg-brand-soft text-brand-ink" : "text-ink-2 hover:bg-surface-2")}
+                >
+                  <l.icon size={19} aria-hidden="true" />{l.label}
+                </NavLink>
+              ))}
+            </nav>
+            <div className="border-t border-line p-3">
+              <button type="button" onClick={handleLogout} className="flex h-12 w-full items-center gap-3 rounded-control px-3 font-medium text-danger hover:bg-danger-soft cursor-pointer">
+                <LogOut size={19} aria-hidden="true" />Log out
+              </button>
+            </div>
           </div>
-        )}
-      </div>
-    </nav>
+        </div>
+      )}
+
+      {/* Mobile bottom navigation */}
+      <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
+        <ul className="grid grid-cols-5">
+          {bottomLinks.map((l) => (
+            <li key={l.to}>
+              <NavLink
+                to={l.to}
+                className={({ isActive }) =>
+                  cx("relative flex h-16 flex-col items-center justify-center gap-1 text-[0.7rem] font-medium transition-colors", isActive ? "text-brand" : "text-ink-3 hover:text-ink")
+                }
+              >
+                <span className="relative">
+                  <l.icon size={21} aria-hidden="true" />
+                  {l.badge && <UnreadDot count={unreadCount} />}
+                </span>
+                {l.label}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </>
   );
 };
 

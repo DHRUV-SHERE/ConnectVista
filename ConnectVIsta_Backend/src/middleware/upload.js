@@ -18,7 +18,9 @@ const upload = multer({
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
     ];
     
-    if (allowedMimes.includes(file.mimetype)) {
+    const ext = (file.originalname.match(/\.([0-9a-z]+)$/i) || [])[1];
+    const allowedExt = ['jpg', 'jpeg', 'png', 'pdf', 'doc', 'docx'];
+    if (allowedMimes.includes(file.mimetype) && ext && allowedExt.includes(ext.toLowerCase())) {
       cb(null, true);
     } else {
       cb(new Error('Invalid file type. Only JPEG, PNG, PDF, DOC, and DOCX files are allowed.'), false);

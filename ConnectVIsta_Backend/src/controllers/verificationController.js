@@ -1,5 +1,9 @@
+const logger = require('../utils/logger');
 const ProviderVerification = require('../models/ProviderVerification');
 const ServiceProvider = require('../models/ServiceProvider');
+const User = require('../models/User');
+const Notification = require('../models/Notification');
+const socketManager = require('../utils/socketManager');
 const { cloudinary } = require('../config/cloudinary');
 
 // 🔁 Map frontend field names → DB enum values
@@ -16,9 +20,9 @@ const mapDocumentType = (type) => {
 
 const uploadDocuments = async (req, res) => {
   try {
-    console.log("==== UPLOAD START ====");
-    console.log("User:", req.user);
-    console.log("Files:", req.files);
+    logger.debug("==== UPLOAD START ====");
+    logger.debug("User:", req.user);
+    logger.debug("Files:", req.files);
 
     if (!req.files || Object.keys(req.files).length === 0) {
       return res.status(400).json({
@@ -56,6 +60,9 @@ const uploadDocuments = async (req, res) => {
       providerId: provider._id
     });
 
+    // Did this upload resubmit something that was rejected (or follow an overall rejection)?
+    let resubmission = false;
+
     if (!verification) {
       verification = await ProviderVerification.create({
         providerId: provider._id,
@@ -63,14 +70,48 @@ const uploadDocuments = async (req, res) => {
         overallStatus: 'pending'
       });
     } else {
+      const incomingTypes = new Set(documents.map((d) => d.documentType));
+      const replaced = verification.documents.filter((d) => incomingTypes.has(d.documentType));
+      resubmission =
+        verification.overallStatus === 'rejected' || replaced.some((d) => d.status === 'rejected');
+
+      // Re-upload REPLACES the document of the same type, so only the latest upload per type exists
+      // (and stale approved/rejected copies can never decide the overall status).
+      if (replaced.length) verification.documents.pull(...replaced.map((d) => d._id));
       verification.documents.push(...documents);
+      // The new documents are pending, so the verification needs an admin decision again
       verification.overallStatus = 'pending';
       await verification.save();
     }
 
-    provider.verificationStatus = 'pending';
-    provider.isVerified = false;
-    await provider.save();
+    // An already-verified provider adding/refreshing documents keeps working while admins review;
+    // they only lose verified status when they were not verified yet or are resubmitting a rejection.
+    if (!provider.isVerified || resubmission) {
+      provider.verificationStatus = 'pending';
+      provider.isVerified = false;
+      await provider.save();
+    }
+
+    // Notify Admins
+    try {
+      const admins = await User.find({ role: 'admin' });
+      const notificationPromises = admins.map(admin => {
+        const notification = new Notification({
+          userId: admin._id,
+          title: 'New Verification Request',
+          message: `Provider "${provider.businessName || req.user.name}" has uploaded new documents for verification.`,
+          category: 'admin',
+          type: 'info',
+          actionUrl: `/admin/verification`
+        });
+        return notification.save().then(notif => {
+          socketManager.emitToUser(admin._id.toString(), 'notification:new', notif);
+        });
+      });
+      await Promise.all(notificationPromises);
+    } catch (notifError) {
+      logger.error('Failed to notify admins of verification upload:', notifError);
+    }
 
     return res.status(200).json({
       success: true,
@@ -79,10 +120,10 @@ const uploadDocuments = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('🔥 UPLOAD ERROR:', error);
+    logger.error('🔥 UPLOAD ERROR:', { error: error.message });
     return res.status(500).json({
       success: false,
-      message: error.message || 'Internal Server Error'
+      message: 'Server error' || 'Internal Server Error'
     });
   }
 };
@@ -90,18 +131,18 @@ const uploadDocuments = async (req, res) => {
 // Get verification status
 const getVerificationStatus = async (req, res) => {
   try {
-    console.log("=== GET VERIFICATION STATUS ===");
-    console.log("User ID from token:", req.user?.id);
+    logger.debug("=== GET VERIFICATION STATUS ===");
+    logger.debug("User ID from token:", req.user?.id);
     
     const providerId = req.user.id;
     
     // Find the service provider
     const provider = await ServiceProvider.findOne({ userId: providerId });
-    console.log("Found provider:", provider ? `Yes (${provider.businessName})` : 'No');
+    logger.debug("Found provider:", provider ? `Yes (${provider.businessName})` : 'No');
     
     if (!provider) {
       // If no provider record exists, create a basic one
-      console.log("Creating provider record...");
+      logger.debug("Creating provider record...");
       const newProvider = await ServiceProvider.create({
         userId: providerId,
         businessName: "My Business",
@@ -125,26 +166,43 @@ const getVerificationStatus = async (req, res) => {
       providerId: provider._id 
     }).populate('reviewedBy', 'email name');
 
-    console.log("Verification data:", verification ? "Found" : "Not found");
+    logger.debug("Verification data:", verification ? "Found" : "Not found");
+
+    // Extra, additive fields: submittedAt / reviewedAt / rejectionReason (overall and per document)
+    let verificationOut = null;
+    if (verification) {
+      verificationOut = verification.toObject();
+      verificationOut.submittedAt = verification.createdAt;
+      verificationOut.reviewedAt = verification.reviewedAt || null;
+      verificationOut.rejectionReason = verification.rejectionReason || null;
+      verificationOut.documents = (verificationOut.documents || []).map(d => ({
+        ...d,
+        submittedAt: d.uploadedAt || verification.createdAt,
+        reviewedAt: d.reviewedAt || null,
+        rejectionReason: d.rejectionReason || null
+      }));
+    }
 
     res.json({
       success: true,
       data: {
         provider: {
           isVerified: provider.isVerified,
-          verificationStatus: provider.verificationStatus || "not-submitted"
+          verificationStatus: provider.verificationStatus || "not-submitted",
+          rejectionReason: verification?.rejectionReason || null,
+          reviewedAt: verification?.reviewedAt || null,
+          submittedAt: verification?.createdAt || null
         },
-        verification: verification || null
+        verification: verificationOut
       }
     });
 
   } catch (error) {
-    console.error('❌ Get verification error:', error);
-    console.error('Error stack:', error.stack);
+    logger.error('❌ Get verification error:', { error: error.message });
+    logger.error('Error stack:', error.stack);
     res.status(500).json({
       success: false,
       message: 'Failed to fetch verification status',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
@@ -171,7 +229,7 @@ const getPendingVerifications = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get pending verifications error:', error);
+    logger.error('Get pending verifications error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch pending verifications'
@@ -233,7 +291,7 @@ const updateVerificationStatus = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update verification error:', error);
+    logger.error('Update verification error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update verification status'
@@ -297,7 +355,7 @@ const deleteDocument = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Delete document error:', error);
+    logger.error('Delete document error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to delete document'

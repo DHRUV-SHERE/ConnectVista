@@ -1,1110 +1,481 @@
-import { User, Lock, Bell, CreditCard, Shield, Mail, Phone, Globe, Download, Trash2, Eye, EyeOff, Key, LogOut, Database, Smartphone, Tablet } from 'lucide-react';
-import { useState } from 'react';
+import { User, Lock, Bell, CreditCard, Shield, Mail, Phone, Globe, Download, Eye, EyeOff, Key, LogOut, Smartphone, Landmark, FileText, RefreshCw, AlertCircle } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { settingsAPI } from '../../services/settingsAPI';
+import { walletAPI } from '../../services/walletAPI';
+import { clearSession } from '../../services/api';
+import { useModal } from '../../contexts/ModalContext';
+import { Button, Input, Select, Card, Badge, Tabs, PageHeader, Skeleton, EmptyState, cx } from '../../components/ui';
+
+const SectionCard = ({ icon, title, description, children }) => { const Icon = icon; return (
+  <Card padding="none" as="section">
+    <div className="flex items-start gap-3 border-b border-line px-5 py-4 sm:px-6">
+      <span className="grid size-9 shrink-0 place-items-center rounded-control bg-brand-soft text-brand">
+        <Icon size={18} aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <h2 className="text-h3 font-semibold text-ink">{title}</h2>
+        {description && <p className="mt-0.5 text-sm text-ink-3">{description}</p>}
+      </div>
+    </div>
+    <div className="space-y-5 p-5 sm:p-6">{children}</div>
+  </Card>
+);};
+
+const Switch = ({ checked, onChange, label }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    onClick={onChange}
+    className={cx(
+      'relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+      checked ? 'bg-brand-solid' : 'bg-line-strong'
+    )}
+  >
+    <span className={cx('absolute left-0.5 top-0.5 size-5 rounded-full bg-surface shadow-sm transition-transform', checked && 'translate-x-5')} />
+  </button>
+);
+
+const PasswordField = ({ label, value, onChange, placeholder, autoComplete }) => {
+  const [show, setShow] = useState(false);
+  return (
+    <Input
+      label={label}
+      type={show ? 'text' : 'password'}
+      placeholder={placeholder}
+      value={value}
+      onChange={onChange}
+      autoComplete={autoComplete}
+      iconRight={
+        <button
+          type="button"
+          onClick={() => setShow(!show)}
+          aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          aria-pressed={show}
+          className="grid size-9 cursor-pointer place-items-center rounded-control text-ink-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+        >
+          {show ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      }
+    />
+  );
+};
+
+const NotifRow = ({ title, desc, checked, onChange }) => (
+  <div className="flex items-center justify-between gap-4">
+    <div className="min-w-0">
+      <p className="font-medium text-ink">{title}</p>
+      <p className="text-sm text-ink-3">{desc}</p>
+    </div>
+    <Switch checked={checked} onChange={onChange} label={title} />
+  </div>
+);
+
+const SettingsSkeleton = () => (
+  <div aria-busy="true" className="space-y-4">
+    <Skeleton className="h-11 w-full max-w-xl" />
+    <Card padding="none">
+      <div className="space-y-5 p-6">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="space-y-2">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-11 w-full" />
+          </div>
+        ))}
+      </div>
+    </Card>
+  </div>
+);
+
+const CHANNELS = [
+  ['inApp', 'In-app notifications', 'Alerts inside ConnectVista. Turning this off hides all non-essential alerts.'],
+  ['email', 'Email', 'Booking confirmations and reminders'],
+  ['push', 'Push', 'Real-time updates and new messages'],
+  ['sms', 'SMS', 'Urgent alerts and codes'],
+];
+const CATEGORIES = [
+  ['booking', 'Bookings', 'New requests, reschedules and cancellations'],
+  ['payment', 'Payments', 'Invoices paid, payouts and wallet activity'],
+  ['review', 'Reviews', 'New reviews from customers'],
+  ['promotion', 'Promotions', 'Offers and product news'],
+];
+
+const TABS = [
+  { id: 'account', label: 'Account', icon: <User size={16} aria-hidden="true" /> },
+  { id: 'security', label: 'Security', icon: <Lock size={16} aria-hidden="true" /> },
+  { id: 'notifications', label: 'Notifications', icon: <Bell size={16} aria-hidden="true" /> },
+  { id: 'payout', label: 'Payout', icon: <Landmark size={16} aria-hidden="true" /> },
+  { id: 'privacy', label: 'Privacy', icon: <Shield size={16} aria-hidden="true" /> },
+  { id: 'billing', label: 'Billing', icon: <CreditCard size={16} aria-hidden="true" /> },
+];
 
 const Settings = () => {
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
-  const [emailNotifications, setEmailNotifications] = useState(true);
-  const [smsNotifications, setSmsNotifications] = useState(false);
-  const [pushNotifications, setPushNotifications] = useState(true);
-  const [profileVisibility, setProfileVisibility] = useState('public');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [saveLoading, setSaveLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [tab, setTab] = useState('account');
+  const { confirm } = useModal();
+  const [prefs, setPrefs] = useState(null); // { channels, categories, locked }
+  const [prefsLoading, setPrefsLoading] = useState(false);
+  const [prefsError, setPrefsError] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
-  const handleSave = () => {
-    alert('Settings saved! Your account settings have been updated.');
-  };
+  const [profileData, setProfileData] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    businessName: '',
+    businessLocation: '',
+    businessRegistration: '',
+  });
 
-  const handlePasswordChange = () => {
-    alert('Password updated! Your password has been changed successfully.');
-  };
+  const [passwordData, setPasswordData] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
 
-  const handleLogoutAllDevices = () => {
-    if (confirm('Are you sure you want to logout from all devices?')) {
-      alert('Logged out from all devices successfully!');
+  const [billingInfo, setBillingInfo] = useState({ currentPlan: null, paymentMethod: null, recentInvoices: [] });
+
+  const [bankDetails, setBankDetails] = useState({ accountHolder: '', accountNumber: '', bankName: '', ifscCode: '' });
+
+  const loadBankDetails = useCallback(async () => {
+    try {
+      const response = await walletAPI.getWalletDetails();
+      if (response.success && response.data.bankDetails) {
+        setBankDetails(response.data.bankDetails);
+      }
+    } catch (error) {
+      console.error('Load bank details error:', error);
+    }
+  }, []);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      setLoading(true);
+      setLoadError(false);
+      const response = await settingsAPI.getSettings();
+      if (response.success) {
+        const { user = {}, provider = {}, billing = {} } = response.data;
+        setProfileData({
+          name: provider?.name || '',
+          email: user?.email || '',
+          phone: user?.phone || '',
+          businessName: provider?.businessName || '',
+          businessLocation: provider?.businessAddress?.street || '',
+          businessRegistration: provider?.businessRegistration || 'BRN-123456789',
+        });
+        setBillingInfo({
+          currentPlan: billing?.currentPlan || null,
+          paymentMethod: billing?.paymentMethod || null,
+          recentInvoices: billing?.recentInvoices || [],
+        });
+      }
+    } catch (error) {
+      console.error('Load settings error:', error);
+      toast.error('Failed to load settings');
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+    loadBankDetails();
+  }, [loadSettings, loadBankDetails]);
+
+  const handleBankSave = async () => {
+    try {
+      setSaveLoading(true);
+      const response = await walletAPI.updateBankDetails(bankDetails);
+      if (response.success) {
+        toast.success('Bank details updated successfully!');
+      }
+    } catch (error) {
+      toast.error(error.message || 'Failed to update bank details');
+    } finally {
+      setSaveLoading(false);
     }
   };
 
-  const handleDownloadData = () => {
-    alert('Your data download request has been submitted. You will receive an email with download instructions.');
+  const handleSave = async () => {
+    try {
+      setProfileSaving(true);
+      const response = await settingsAPI.updateProfile(profileData);
+      if (response.success) {
+        toast.success('Profile updated successfully!');
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to update profile');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
-  const handleDeleteAccount = () => {
-    const confirmDelete = confirm('Are you sure you want to delete your account? This action cannot be undone.');
-    if (confirmDelete) {
-      const finalConfirm = confirm('All your data will be permanently deleted. Type DELETE to confirm:');
-      if (finalConfirm) {
-        alert('Account deletion scheduled. You will receive a confirmation email.');
+  const handlePasswordChange = async () => {
+    if (passwordData.newPassword !== passwordData.confirmPassword) {
+      toast.error('New passwords do not match');
+      return;
+    }
+    try {
+      setPasswordSaving(true);
+      const response = await settingsAPI.changePassword({
+        currentPassword: passwordData.currentPassword,
+        newPassword: passwordData.newPassword,
+      });
+      if (response.success) {
+        toast.success('Password updated successfully!');
+        setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to change password');
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
+  const loadPrefs = useCallback(async () => {
+    try {
+      setPrefsLoading(true);
+      setPrefsError(false);
+      const res = await settingsAPI.getNotificationPreferences();
+      if (res.success) setPrefs(res.data);
+      else setPrefsError(true);
+    } catch {
+      setPrefsError(true);
+    } finally {
+      setPrefsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'notifications' && !prefs && !prefsLoading && !prefsError) loadPrefs();
+  }, [tab, prefs, prefsLoading, prefsError, loadPrefs]);
+
+  // optimistic toggle, rolled back if the save fails
+  const togglePref = async (group, key) => {
+    const previous = prefs;
+    const next = { ...prefs, [group]: { ...prefs[group], [key]: !prefs[group][key] } };
+    setPrefs(next);
+    try {
+      const res = await settingsAPI.updateNotificationPreferences({ [group]: { [key]: next[group][key] } });
+      if (res.success) setPrefs(res.data);
+      toast.success('Notification preferences saved');
+    } catch (error) {
+      setPrefs(previous);
+      toast.error(error.response?.data?.message || 'Could not save preferences');
+    }
+  };
+
+  const handleLogoutAllDevices = async () => {
+    const ok = await confirm('Log out of all devices', 'You will be signed out everywhere, including this device, and will need to log in again.');
+    if (!ok) return;
+    try {
+      setLoggingOut(true);
+      await settingsAPI.logoutAll();
+    } catch (error) {
+      // an expired session is already logged out; anything else we surface
+      if (error.response?.status !== 401) {
+        toast.error(error.response?.data?.message || 'Could not log out of all devices');
+        setLoggingOut(false);
+        return;
       }
     }
+    clearSession();
+    window.location.assign('/login');
   };
 
-  const handleExportBackup = () => {
-    alert('Creating backup... Your backup will be available for download shortly.');
+  const handleDownloadData = async () => {
+    try {
+      const response = await settingsAPI.downloadData();
+      const blob = new Blob([JSON.stringify(response, null, 2)], { type: 'application/json' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `connectvista-data-${new Date().toISOString().split('T')[0]}.json`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      toast.success('Data downloaded successfully');
+    } catch {
+      toast.error('Failed to download data');
+    }
   };
+
+  const setProfile = (k) => (e) => setProfileData({ ...profileData, [k]: e.target.value });
+  const setPassword = (k) => (e) => setPasswordData({ ...passwordData, [k]: e.target.value });
+  const setBank = (k, fn) => (e) => setBankDetails({ ...bankDetails, [k]: fn ? fn(e.target.value) : e.target.value });
 
   return (
-    <div style={{ 
-      display: 'flex', 
-      flexDirection: 'column', 
-      gap: '1.5rem',
-      backgroundColor: 'var(--background)',
-      color: 'var(--text-color)',
-      width: '100%',
-      maxWidth: '100%',
-      padding: '0'
-    }}>
-      {/* Header */}
-      <div>
-        <h1 style={{
-          fontSize: 'clamp(1.5rem, 4vw, 2rem)',
-          fontWeight: 'bold',
-          marginBottom: '0.25rem'
-        }}>Account Settings</h1>
-        <p style={{
-          color: 'var(--text-color)',
-          opacity: 0.7,
-          fontSize: 'clamp(0.875rem, 2vw, 1rem)'
-        }}>Manage your account, security, and privacy settings</p>
-      </div>
+    <div>
+      <PageHeader title="Account Settings" description="Manage your account, security, and privacy settings" />
 
-      {/* Settings Grid */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 350px), 1fr))',
-        gap: '1.5rem',
-        width: '100%'
-      }}>
-        {/* Account Information Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column'
-        }}>
-          <div style={{
-            padding: '1.25rem 1.5rem',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            background: 'linear-gradient(135deg, var(--accent-color)10, transparent)'
-          }}>
-            <User size={20} style={{ color: 'var(--accent-color)' }} />
-            <h2 style={{
-              fontSize: '1.125rem',
-              fontWeight: '600'
-            }}>Profile Information</h2>
-          </div>
-          <div style={{ 
-            padding: '1.5rem', 
-            display: 'flex', 
-            flexDirection: 'column', 
-            gap: '1.25rem',
-            flex: 1
-          }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                gap: '1rem'
-              }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <label style={{
-                    fontSize: '0.875rem',
-                    fontWeight: '500',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem'
-                  }}>
-                    <User size={16} /> Business Owner
-                  </label>
-                  <input 
-                    type="text"
-                    defaultValue="John Smith"
-                    style={{
-                      padding: '0.75rem',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.5rem',
-                      backgroundColor: 'var(--background)',
-                      color: 'var(--text-color)',
-                      fontSize: '0.875rem',
-                      width: '100%'
-                    }}
-                  />
+      {loading ? (
+        <SettingsSkeleton />
+      ) : loadError ? (
+        <EmptyState
+          icon={AlertCircle}
+          title="Could not load settings"
+          description="Something went wrong while fetching your settings."
+          action={<Button variant="secondary" iconLeft={<RefreshCw size={16} />} onClick={() => { loadSettings(); loadBankDetails(); }}>Retry</Button>}
+        />
+      ) : (
+        <>
+          <Tabs tabs={TABS} value={tab} onChange={setTab} aria-label="Settings sections" className="mb-6" />
+
+          <div className="max-w-3xl">
+            {tab === 'account' && (
+              <SectionCard icon={User} title="Profile Information" description="How you appear to customers.">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input label="Business Owner" iconLeft={<User size={16} />} value={profileData.name} onChange={setProfile('name')} autoComplete="name" />
+                  <Input label="Phone Number" type="tel" iconLeft={<Phone size={16} />} value={profileData.phone} onChange={setProfile('phone')} autoComplete="tel" />
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <label style={{
-                    fontSize: '0.875rem',
-                    fontWeight: '500',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem'
-                  }}>
-                    <Phone size={16} /> Phone Number
-                  </label>
-                  <input 
-                    type="tel"
-                    defaultValue="+1 (555) 123-4567"
-                    style={{
-                      padding: '0.75rem',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.5rem',
-                      backgroundColor: 'var(--background)',
-                      color: 'var(--text-color)',
-                      fontSize: '0.875rem',
-                      width: '100%'
-                    }}
-                  />
-                </div>
-              </div>
+                <Input label="Email Address" type="email" iconLeft={<Mail size={16} />} value={profileData.email} readOnly aria-readonly="true" hint="Email cannot be changed here." className="cursor-not-allowed bg-surface-2 text-ink-2" />
+                <Input label="Business Location" iconLeft={<Globe size={16} />} value={profileData.businessLocation} onChange={setProfile('businessLocation')} />
+                <Input label="Business Registration" iconLeft={<FileText size={16} />} value={profileData.businessRegistration} readOnly aria-readonly="true" className="cursor-not-allowed bg-surface-2 text-ink-2" />
+                <Button onClick={handleSave} loading={profileSaving}>Save Changes</Button>
+              </SectionCard>
+            )}
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <label style={{
-                  fontSize: '0.875rem',
-                  fontWeight: '500',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem'
-                }}>
-                  <Mail size={16} /> Email Address
-                </label>
-                <input 
-                  type="email"
-                  defaultValue="john@quickfixplumbing.com"
-                  style={{
-                    padding: '0.75rem',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '0.5rem',
-                    backgroundColor: 'var(--background)',
-                    color: 'var(--text-color)',
-                    fontSize: '0.875rem',
-                    width: '100%'
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <label style={{
-                  fontSize: '0.875rem',
-                  fontWeight: '500',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem'
-                }}>
-                  <Globe size={16} /> Business Location
-                </label>
-                <input 
-                  type="text"
-                  defaultValue="123 Main St, New York, NY"
-                  style={{
-                    padding: '0.75rem',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '0.5rem',
-                    backgroundColor: 'var(--background)',
-                    color: 'var(--text-color)',
-                    fontSize: '0.875rem',
-                    width: '100%'
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <label style={{
-                  fontSize: '0.875rem',
-                  fontWeight: '500',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem'
-                }}>
-                  <Database size={16} /> Business Registration
-                </label>
-                <input 
-                  type="text"
-                  defaultValue="BRN-123456789"
-                  style={{
-                    padding: '0.75rem',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '0.5rem',
-                    backgroundColor: 'var(--background)',
-                    color: 'var(--text-color)',
-                    fontSize: '0.875rem',
-                    width: '100%'
-                  }}
-                />
-              </div>
-            </div>
-
-            <button 
-              onClick={handleSave}
-              style={{
-                padding: '0.75rem 1.5rem',
-                background: 'linear-gradient(135deg, var(--accent-color), var(--accent-dark))',
-                color: 'white',
-                border: 'none',
-                borderRadius: '0.5rem',
-                cursor: 'pointer',
-                fontWeight: '600',
-                fontSize: '0.875rem',
-                alignSelf: 'flex-start',
-                marginTop: 'auto'
-              }}
-            >
-              Save Changes
-            </button>
-          </div>
-        </div>
-
-        {/* Security Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column'
-        }}>
-          <div style={{
-            padding: '1.25rem 1.5rem',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            background: 'linear-gradient(135deg, var(--accent-color)10, transparent)'
-          }}>
-            <Lock size={20} style={{ color: 'var(--accent-color)' }} />
-            <h2 style={{
-              fontSize: '1.125rem',
-              fontWeight: '600'
-            }}>Security Settings</h2>
-          </div>
-          <div style={{ 
-            padding: '1.5rem', 
-            display: 'flex', 
-            flexDirection: 'column', 
-            gap: '1.5rem',
-            flex: 1
-          }}>
-            {/* Password Section */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <h3 style={{ 
-                fontSize: '1rem',
-                fontWeight: '600',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem'
-              }}>
-                <Key size={16} /> Change Password
-              </h3>
-              
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                <div style={{ position: 'relative' }}>
-                  <label style={{
-                    fontSize: '0.875rem',
-                    fontWeight: '500',
-                    marginBottom: '0.25rem',
-                    display: 'block'
-                  }}>Current Password</label>
-                  <input 
-                    type={showCurrentPassword ? "text" : "password"}
-                    placeholder="Enter current password"
-                    style={{
-                      padding: '0.75rem 2.5rem 0.75rem 0.75rem',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.5rem',
-                      backgroundColor: 'var(--background)',
-                      color: 'var(--text-color)',
-                      fontSize: '0.875rem',
-                      width: '100%'
-                    }}
-                  />
-                  <button
-                    onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: '0.75rem',
-                      top: '1.75rem',
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      color: 'var(--text-color)',
-                      opacity: 0.7
-                    }}
+            {tab === 'security' && (
+              <div className="space-y-6">
+                <SectionCard icon={Key} title="Change Password">
+                  <form
+                    className="space-y-4"
+                    onSubmit={(e) => { e.preventDefault(); handlePasswordChange(); }}
                   >
-                    {showCurrentPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
+                    <PasswordField label="Current Password" placeholder="Enter current password" value={passwordData.currentPassword} onChange={setPassword('currentPassword')} autoComplete="current-password" />
+                    <PasswordField label="New Password" placeholder="Enter new password" value={passwordData.newPassword} onChange={setPassword('newPassword')} autoComplete="new-password" />
+                    <PasswordField label="Confirm New Password" placeholder="Confirm new password" value={passwordData.confirmPassword} onChange={setPassword('confirmPassword')} autoComplete="new-password" />
+                    <Button type="submit" loading={passwordSaving}>Update Password</Button>
+                  </form>
+                </SectionCard>
 
-                <div style={{ position: 'relative' }}>
-                  <label style={{
-                    fontSize: '0.875rem',
-                    fontWeight: '500',
-                    marginBottom: '0.25rem',
-                    display: 'block'
-                  }}>New Password</label>
-                  <input 
-                    type={showNewPassword ? "text" : "password"}
-                    placeholder="Enter new password"
-                    style={{
-                      padding: '0.75rem 2.5rem 0.75rem 0.75rem',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.5rem',
-                      backgroundColor: 'var(--background)',
-                      color: 'var(--text-color)',
-                      fontSize: '0.875rem',
-                      width: '100%'
-                    }}
-                  />
-                  <button
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: '0.75rem',
-                      top: '1.75rem',
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      color: 'var(--text-color)',
-                      opacity: 0.7
-                    }}
-                  >
-                    {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-
-                <div style={{ position: 'relative' }}>
-                  <label style={{
-                    fontSize: '0.875rem',
-                    fontWeight: '500',
-                    marginBottom: '0.25rem',
-                    display: 'block'
-                  }}>Confirm New Password</label>
-                  <input 
-                    type={showConfirmPassword ? "text" : "password"}
-                    placeholder="Confirm new password"
-                    style={{
-                      padding: '0.75rem 2.5rem 0.75rem 0.75rem',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.5rem',
-                      backgroundColor: 'var(--background)',
-                      color: 'var(--text-color)',
-                      fontSize: '0.875rem',
-                      width: '100%'
-                    }}
-                  />
-                  <button
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: '0.75rem',
-                      top: '1.75rem',
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      color: 'var(--text-color)',
-                      opacity: 0.7
-                    }}
-                  >
-                    {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-              </div>
-
-              <button 
-                onClick={handlePasswordChange}
-                style={{
-                  padding: '0.75rem 1.5rem',
-                  backgroundColor: 'var(--accent-color)',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '0.5rem',
-                  cursor: 'pointer',
-                  fontWeight: '600',
-                  fontSize: '0.875rem',
-                  alignSelf: 'flex-start'
-                }}
-              >
-                Update Password
-              </button>
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-            {/* Two-Factor Authentication */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ 
-                display: 'flex', 
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <h4 style={{ fontWeight: '600', marginBottom: '0.25rem' }}>Two-Factor Authentication</h4>
-                  <p style={{
-                    fontSize: '0.875rem',
-                    opacity: 0.7
-                  }}>
-                    Add an extra layer of security
-                  </p>
-                </div>
-                <button 
-                  onClick={() => setTwoFactorEnabled(!twoFactorEnabled)}
-                  style={{
-                    padding: '0.5rem 1.25rem',
-                    backgroundColor: twoFactorEnabled ? '#10b981' : 'transparent',
-                    color: twoFactorEnabled ? 'white' : 'var(--text-color)',
-                    border: twoFactorEnabled ? 'none' : '1px solid var(--border-color)',
-                    borderRadius: '0.375rem',
-                    cursor: 'pointer',
-                    fontWeight: '500',
-                    fontSize: '0.875rem',
-                    transition: 'all 0.3s ease'
-                  }}
-                >
-                  {twoFactorEnabled ? 'Enabled' : 'Enable'}
-                </button>
-              </div>
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-            {/* Active Sessions */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <h4 style={{ fontWeight: '600', marginBottom: '0.25rem' }}>Active Sessions</h4>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <Smartphone size={20} style={{ opacity: 0.7 }} />
-                <div style={{ flex: 1 }}>
-                  <p style={{ fontSize: '0.875rem', fontWeight: '500' }}>Chrome on iPhone</p>
-                  <p style={{ fontSize: '0.75rem', opacity: 0.7 }}>Currently active • New York, US</p>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <Tablet size={20} style={{ opacity: 0.7 }} />
-                <div style={{ flex: 1 }}>
-                  <p style={{ fontSize: '0.875rem', fontWeight: '500' }}>Safari on iPad</p>
-                  <p style={{ fontSize: '0.75rem', opacity: 0.7 }}>Last active 2 hours ago</p>
-                </div>
-              </div>
-              <button 
-                onClick={handleLogoutAllDevices}
-                style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: 'transparent',
-                  border: '1px solid #ef4444',
-                  color: '#ef4444',
-                  borderRadius: '0.375rem',
-                  cursor: 'pointer',
-                  fontWeight: '500',
-                  fontSize: '0.875rem',
-                  marginTop: '0.5rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  justifyContent: 'center'
-                }}
-              >
-                <LogOut size={16} /> Logout All Devices
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Notifications Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column'
-        }}>
-          <div style={{
-            padding: '1.25rem 1.5rem',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            background: 'linear-gradient(135deg, var(--accent-color)10, transparent)'
-          }}>
-            <Bell size={20} style={{ color: 'var(--accent-color)' }} />
-            <h2 style={{
-              fontSize: '1.125rem',
-              fontWeight: '600'
-            }}>Notifications</h2>
-          </div>
-          <div style={{ 
-            padding: '1.5rem', 
-            display: 'flex', 
-            flexDirection: 'column', 
-            gap: '1.5rem',
-            flex: 1
-          }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ 
-                display: 'flex', 
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <h4 style={{ fontWeight: '600', marginBottom: '0.25rem' }}>Email Notifications</h4>
-                  <p style={{
-                    fontSize: '0.875rem',
-                    opacity: 0.7
-                  }}>
-                    Booking confirmations, reminders
-                  </p>
-                </div>
-                <button 
-                  onClick={() => setEmailNotifications(!emailNotifications)}
-                  style={{
-                    padding: '0.5rem 1.25rem',
-                    backgroundColor: emailNotifications ? 'var(--accent-color)' : 'transparent',
-                    color: emailNotifications ? 'white' : 'var(--text-color)',
-                    border: emailNotifications ? 'none' : '1px solid var(--border-color)',
-                    borderRadius: '0.375rem',
-                    cursor: 'pointer',
-                    fontWeight: '500',
-                    fontSize: '0.875rem',
-                    transition: 'all 0.3s ease'
-                  }}
-                >
-                  {emailNotifications ? 'On' : 'Off'}
-                </button>
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-              <div style={{ 
-                display: 'flex', 
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <h4 style={{ fontWeight: '600', marginBottom: '0.25rem' }}>SMS Notifications</h4>
-                  <p style={{
-                    fontSize: '0.875rem',
-                    opacity: 0.7
-                  }}>
-                    Urgent alerts, verification codes
-                  </p>
-                </div>
-                <button 
-                  onClick={() => setSmsNotifications(!smsNotifications)}
-                  style={{
-                    padding: '0.5rem 1.25rem',
-                    backgroundColor: smsNotifications ? 'var(--accent-color)' : 'transparent',
-                    color: smsNotifications ? 'white' : 'var(--text-color)',
-                    border: smsNotifications ? 'none' : '1px solid var(--border-color)',
-                    borderRadius: '0.375rem',
-                    cursor: 'pointer',
-                    fontWeight: '500',
-                    fontSize: '0.875rem',
-                    transition: 'all 0.3s ease'
-                  }}
-                >
-                  {smsNotifications ? 'On' : 'Off'}
-                </button>
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-              <div style={{ 
-                display: 'flex', 
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <h4 style={{ fontWeight: '600', marginBottom: '0.25rem' }}>Push Notifications</h4>
-                  <p style={{
-                    fontSize: '0.875rem',
-                    opacity: 0.7
-                  }}>
-                    Real-time updates, new messages
-                  </p>
-                </div>
-                <button 
-                  onClick={() => setPushNotifications(!pushNotifications)}
-                  style={{
-                    padding: '0.5rem 1.25rem',
-                    backgroundColor: pushNotifications ? 'var(--accent-color)' : 'transparent',
-                    color: pushNotifications ? 'white' : 'var(--text-color)',
-                    border: pushNotifications ? 'none' : '1px solid var(--border-color)',
-                    borderRadius: '0.375rem',
-                    cursor: 'pointer',
-                    fontWeight: '500',
-                    fontSize: '0.875rem',
-                    transition: 'all 0.3s ease'
-                  }}
-                >
-                  {pushNotifications ? 'On' : 'Off'}
-                </button>
-              </div>
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-            {/* Notification Schedule */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <h4 style={{ fontWeight: '600' }}>Notification Schedule</h4>
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '1rem',
-                flexWrap: 'wrap'
-              }}>
-                <select 
-                  style={{
-                    padding: '0.5rem',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '0.375rem',
-                    backgroundColor: 'var(--background)',
-                    color: 'var(--text-color)',
-                    fontSize: '0.875rem',
-                    minWidth: '120px'
-                  }}
-                >
-                  <option>9:00 AM - 6:00 PM</option>
-                  <option>8:00 AM - 8:00 PM</option>
-                  <option>24/7</option>
-                </select>
-                <p style={{
-                  fontSize: '0.875rem',
-                  opacity: 0.7
-                }}>
-                  Receive notifications during business hours
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Privacy & Data Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column'
-        }}>
-          <div style={{
-            padding: '1.25rem 1.5rem',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            background: 'linear-gradient(135deg, var(--accent-color)10, transparent)'
-          }}>
-            <Shield size={20} style={{ color: 'var(--accent-color)' }} />
-            <h2 style={{
-              fontSize: '1.125rem',
-              fontWeight: '600'
-            }}>Privacy & Data</h2>
-          </div>
-          <div style={{ 
-            padding: '1.5rem', 
-            display: 'flex', 
-            flexDirection: 'column', 
-            gap: '1.5rem',
-            flex: 1
-          }}>
-            {/* Profile Visibility */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <h4 style={{ fontWeight: '600' }}>Profile Visibility</h4>
-              <div style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.5rem'
-              }}>
-                <label style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  cursor: 'pointer'
-                }}>
-                  <input 
-                    type="radio"
-                    name="visibility"
-                    checked={profileVisibility === 'public'}
-                    onChange={() => setProfileVisibility('public')}
-                    style={{ accentColor: 'var(--accent-color)' }}
-                  />
-                  <div>
-                    <p style={{ fontWeight: '500', fontSize: '0.875rem' }}>Public</p>
-                    <p style={{ fontSize: '0.75rem', opacity: 0.7 }}>Visible to everyone</p>
+                <SectionCard icon={Smartphone} title="Active Sessions">
+                  <div className="flex items-center gap-3">
+                    <Smartphone size={20} className="text-ink-3" aria-hidden="true" />
+                    <div className="flex-1">
+                      <p className="font-medium text-ink">Current Session</p>
+                      <p className="text-sm text-ink-3">Currently active</p>
+                    </div>
+                    <Badge tone="success" dot>Active</Badge>
                   </div>
-                </label>
-                <label style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  cursor: 'pointer'
-                }}>
-                  <input 
-                    type="radio"
-                    name="visibility"
-                    checked={profileVisibility === 'private'}
-                    onChange={() => setProfileVisibility('private')}
-                    style={{ accentColor: 'var(--accent-color)' }}
-                  />
-                  <div>
-                    <p style={{ fontWeight: '500', fontSize: '0.875rem' }}>Private</p>
-                    <p style={{ fontSize: '0.75rem', opacity: 0.7 }}>Only visible to approved clients</p>
-                  </div>
-                </label>
+                  <Button variant="secondary" className="border-danger text-danger" iconLeft={<LogOut size={16} />} onClick={handleLogoutAllDevices} loading={loggingOut}>
+                    Log out of all devices
+                  </Button>
+                </SectionCard>
               </div>
-            </div>
+            )}
 
-            <div style={{ borderTop: '1px solid var(--border-color)' }} />
+            {tab === 'notifications' && (
+              <div className="space-y-6">
+                {prefsLoading || (!prefs && !prefsError) ? (
+                  <Card><div className="space-y-4" aria-busy="true">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div></Card>
+                ) : prefsError || !prefs ? (
+                  <EmptyState icon={AlertCircle} title="Could not load preferences" description="Check your connection and try again."
+                    action={<Button variant="secondary" iconLeft={<RefreshCw size={16} />} onClick={loadPrefs}>Retry</Button>} />
+                ) : (
+                  <>
+                    <SectionCard icon={Bell} title="Channels" description="Where we reach you.">
+                      {CHANNELS.map(([key, title, desc], i) => (
+                        <div key={key} className="space-y-5">
+                          {i > 0 && <div className="border-t border-line" />}
+                          <NotifRow title={title} desc={desc} checked={!!prefs.channels?.[key]} onChange={() => togglePref('channels', key)} />
+                        </div>
+                      ))}
+                    </SectionCard>
+                    <SectionCard icon={Bell} title="What to notify me about">
+                      {CATEGORIES.map(([key, title, desc], i) => (
+                        <div key={key} className="space-y-5">
+                          {i > 0 && <div className="border-t border-line" />}
+                          <NotifRow title={title} desc={desc} checked={!!prefs.categories?.[key]} onChange={() => togglePref('categories', key)} />
+                        </div>
+                      ))}
+                      <p className="text-sm text-ink-3">System and verification updates are always delivered.</p>
+                    </SectionCard>
+                  </>
+                )}
+              </div>
+            )}
 
-            {/* Data Management */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <h4 style={{ fontWeight: '600' }}>Data Management</h4>
-              
-              <button 
-                onClick={handleDownloadData}
-                style={{
-                  padding: '0.75rem 1rem',
-                  backgroundColor: 'transparent',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.5rem',
-                  cursor: 'pointer',
-                  color: 'var(--text-color)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  justifyContent: 'flex-start',
-                  fontSize: '0.875rem'
-                }}
-              >
-                <Download size={18} /> Download Your Data
-              </button>
+            {tab === 'payout' && (
+              <SectionCard icon={Landmark} title="Payout & Bank Details" description="Where your earnings are sent.">
+                <Input label="Account Holder Name" placeholder="Full name as per bank records" value={bankDetails.accountHolder} onChange={setBank('accountHolder')} />
+                <Input label="Account Number" placeholder="Enter your account number" inputMode="numeric" value={bankDetails.accountNumber} onChange={setBank('accountNumber')} />
+                <Input label="Bank Name" placeholder="e.g. HDFC Bank" value={bankDetails.bankName} onChange={setBank('bankName')} />
+                <Input label="IFSC Code" placeholder="Enter 11-digit IFSC code" value={bankDetails.ifscCode} onChange={setBank('ifscCode', (v) => v.toUpperCase())} />
+                <Button onClick={handleBankSave} loading={saveLoading}>Update Bank Details</Button>
+              </SectionCard>
+            )}
 
-              <button 
-                onClick={handleExportBackup}
-                style={{
-                  padding: '0.75rem 1rem',
-                  backgroundColor: 'transparent',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.5rem',
-                  cursor: 'pointer',
-                  color: 'var(--text-color)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  justifyContent: 'flex-start',
-                  fontSize: '0.875rem'
-                }}
-              >
-                <Database size={18} /> Create Data Backup
-              </button>
+            {tab === 'privacy' && (
+              <SectionCard icon={Shield} title="Privacy & Data" description="Export a copy of the data we hold about you.">
+                <Button variant="secondary" iconLeft={<Download size={18} />} onClick={handleDownloadData}>Download Your Data</Button>
+              </SectionCard>
+            )}
 
-              <div style={{ borderTop: '1px solid var(--border-color)', marginTop: '0.5rem' }} />
-
-              {/* Delete Account */}
-              <div style={{ 
-                padding: '1rem',
-                backgroundColor: '#fee2e2',
-                border: '1px solid #fecaca',
-                borderRadius: '0.5rem',
-                marginTop: '0.5rem'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
-                  <Trash2 size={20} color="#dc2626" />
-                  <div style={{ flex: 1 }}>
-                    <h4 style={{ 
-                      fontWeight: '600', 
-                      color: '#dc2626',
-                      marginBottom: '0.25rem'
-                    }}>
-                      Delete Account
-                    </h4>
-                    <p style={{
-                      fontSize: '0.875rem',
-                      color: '#dc2626',
-                      opacity: 0.9
-                    }}>
-                      This will permanently delete your account and all data. This action cannot be undone.
+            {tab === 'billing' && (
+              <SectionCard icon={CreditCard} title="Billing & Subscription">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-surface-2 p-4">
+                  <div>
+                    <p className="text-sm font-medium text-ink-2">Current Plan</p>
+                    <p className="font-display text-xl font-semibold text-brand">
+                      {billingInfo.currentPlan ? billingInfo.currentPlan.plan : 'No Active Plan'}
                     </p>
-                    <button 
-                      onClick={handleDeleteAccount}
-                      style={{
-                        padding: '0.5rem 1rem',
-                        backgroundColor: '#dc2626',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '0.375rem',
-                        cursor: 'pointer',
-                        fontWeight: '600',
-                        fontSize: '0.875rem',
-                        marginTop: '0.75rem'
-                      }}
-                    >
-                      Delete My Account
-                    </button>
+                    <p className="text-sm text-ink-3">
+                      {billingInfo.currentPlan ? `₹${billingInfo.currentPlan.amount} / ${billingInfo.currentPlan.duration}` : 'Subscribe to a plan to start'}
+                    </p>
                   </div>
+                  {!billingInfo.currentPlan && (
+                    <Button as={Link} to="/service-provider/subscription" variant="secondary" size="sm">View Plans</Button>
+                  )}
                 </div>
-              </div>
-            </div>
-          </div>
-        </div>
 
-        {/* Billing Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column'
-        }}>
-          <div style={{
-            padding: '1.25rem 1.5rem',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            background: 'linear-gradient(135deg, var(--accent-color)10, transparent)'
-          }}>
-            <CreditCard size={20} style={{ color: 'var(--accent-color)' }} />
-            <h2 style={{
-              fontSize: '1.125rem',
-              fontWeight: '600'
-            }}>Billing & Subscription</h2>
-          </div>
-          <div style={{ 
-            padding: '1.5rem', 
-            display: 'flex', 
-            flexDirection: 'column', 
-            gap: '1.5rem',
-            flex: 1
-          }}>
-            {/* Current Plan */}
-            <div style={{
-              padding: '1rem',
-              border: '1px solid var(--border-color)',
-              borderRadius: '0.5rem',
-              background: 'linear-gradient(135deg, var(--accent-color)5, transparent)'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p style={{ fontWeight: '600', fontSize: '0.875rem' }}>Current Plan</p>
-                  <p style={{ 
-                    fontSize: '1.25rem', 
-                    fontWeight: '700',
-                    color: 'var(--accent-color)'
-                  }}>Professional</p>
-                  <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>$29/month</p>
-                </div>
-                <button style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: 'transparent',
-                  border: '1px solid var(--accent-color)',
-                  color: 'var(--accent-color)',
-                  borderRadius: '0.375rem',
-                  cursor: 'pointer',
-                  fontWeight: '500',
-                  fontSize: '0.875rem'
-                }}>
-                  Upgrade
-                </button>
-              </div>
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-            {/* Payment Methods */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <h4 style={{ fontWeight: '600' }}>Payment Methods</h4>
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '1rem',
-                border: '1px solid var(--border-color)',
-                borderRadius: '0.5rem'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                  <div style={{
-                    padding: '0.75rem',
-                    backgroundColor: 'var(--border-color)',
-                    borderRadius: '0.5rem'
-                  }}>
-                    <CreditCard size={24} />
-                  </div>
+                {billingInfo.paymentMethod && (
                   <div>
-                    <p style={{ fontWeight: '500', fontSize: '0.875rem' }}>•••• •••• •••• 4242</p>
-                    <p style={{
-                      fontSize: '0.75rem',
-                      opacity: 0.7
-                    }}>Expires 12/25</p>
-                  </div>
-                </div>
-                <button style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: 'transparent',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.375rem',
-                  cursor: 'pointer',
-                  fontSize: '0.875rem',
-                  color: 'var(--text-color)'
-                }}>
-                  Update
-                </button>
-              </div>
-
-              <button style={{
-                padding: '0.75rem 1rem',
-                backgroundColor: 'transparent',
-                border: '1px solid var(--border-color)',
-                borderRadius: '0.5rem',
-                cursor: 'pointer',
-                color: 'var(--text-color)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem',
-                justifyContent: 'center',
-                fontSize: '0.875rem'
-              }}>
-                <CreditCard size={18} /> Add Payment Method
-              </button>
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border-color)' }} />
-
-            {/* Billing History */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <h4 style={{ fontWeight: '600' }}>Recent Invoices</h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {[
-                  { date: 'Jan 15, 2024', plan: 'Professional Plan', amount: '$29.00', status: 'Paid' },
-                  { date: 'Dec 15, 2023', plan: 'Professional Plan', amount: '$29.00', status: 'Paid' },
-                  { date: 'Nov 15, 2023', plan: 'Professional Plan', amount: '$29.00', status: 'Paid' }
-                ].map((invoice, index) => (
-                  <div 
-                    key={index}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      fontSize: '0.875rem',
-                      padding: '0.75rem',
-                      borderRadius: '0.375rem',
-                      cursor: 'pointer',
-                      transition: 'background-color 0.2s ease'
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--border-color)'}
-                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-                  >
-                    <div>
-                      <span style={{ fontWeight: '500' }}>{invoice.date}</span>
-                      <span style={{ opacity: 0.7, marginLeft: '0.5rem' }}>• {invoice.plan}</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                      <span style={{ fontWeight: '600' }}>{invoice.amount}</span>
-                      <span style={{
-                        padding: '0.25rem 0.5rem',
-                        backgroundColor: invoice.status === 'Paid' ? '#10b98120' : '#f59e0b20',
-                        color: invoice.status === 'Paid' ? '#10b981' : '#f59e0b',
-                        borderRadius: '0.25rem',
-                        fontSize: '0.75rem',
-                        fontWeight: '500'
-                      }}>
-                        {invoice.status}
+                    <h3 className="mb-2 font-semibold text-ink">Payment Method</h3>
+                    <div className="flex items-center gap-4 rounded-control border border-line p-4">
+                      <span className="grid size-11 place-items-center rounded-control bg-surface-2 text-ink-2">
+                        <CreditCard size={22} aria-hidden="true" />
                       </span>
+                      <div>
+                        <p className="tnum font-medium text-ink">•••• •••• •••• {billingInfo.paymentMethod.cardLast4}</p>
+                        <p className="text-sm text-ink-3">{billingInfo.paymentMethod.cardType}</p>
+                      </div>
                     </div>
                   </div>
-                ))}
-              </div>
-              <button style={{
-                width: '100%',
-                padding: '0.75rem',
-                backgroundColor: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                fontSize: '0.875rem',
-                color: 'var(--accent-color)',
-                fontWeight: '500'
-              }}>
-                View All Invoices →
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+                )}
 
-      {/* Responsive Styles */}
-      <style>
-        {`
-          @media (max-width: 640px) {
-            .settings-grid {
-              grid-template-columns: 1fr !important;
-            }
-            
-            .card-header {
-              padding: 1rem !important;
-            }
-            
-            .card-content {
-              padding: 1rem !important;
-            }
-            
-            input, select {
-              font-size: 0.875rem !important;
-            }
-            
-            button {
-              font-size: 0.875rem !important;
-            }
-          }
-          
-          @media (min-width: 641px) and (max-width: 1024px) {
-            .settings-grid {
-              grid-template-columns: repeat(2, 1fr) !important;
-            }
-          }
-          
-          @media (min-width: 1025px) {
-            .settings-grid {
-              grid-template-columns: repeat(2, 1fr) !important;
-            }
-          }
-          
-          @media (min-width: 1280px) {
-            .settings-grid {
-              grid-template-columns: repeat(2, 1fr) !important;
-            }
-          }
-          
-          /* Hover effects */
-          @media (hover: hover) {
-            button:hover:not(:disabled) {
-              opacity: 0.9;
-              transform: translateY(-1px);
-            }
-            
-            .card:hover {
-              box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
-            }
-          }
-          
-          /* Focus states */
-          input:focus, select:focus, button:focus {
-            outline: 2px solid var(--accent-color);
-            outline-offset: 2px;
-          }
-          
-          /* Password input icons */
-          input[type="password"]::-webkit-textfield-decoration-container {
-            display: none;
-          }
-          
-          input[type="password"]::-webkit-contacts-auto-fill-button {
-            display: none;
-          }
-        `}
-      </style>
+                <div>
+                  <h3 className="mb-2 font-semibold text-ink">Recent Invoices</h3>
+                  {billingInfo.recentInvoices.length > 0 ? (
+                    <ul className="divide-y divide-line rounded-control border border-line">
+                      {billingInfo.recentInvoices.map((invoice, index) => (
+                        <li key={index} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                          <div className="min-w-0">
+                            <span className="tnum font-medium text-ink">{new Date(invoice.createdAt).toLocaleDateString()}</span>
+                            <span className="ml-2 text-ink-3">{invoice.plan}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="tnum font-semibold text-ink">₹{invoice.amount}</span>
+                            <Badge tone={invoice.status === 'success' ? 'success' : 'warning'} className="capitalize">
+                              {invoice.status === 'success' ? 'Paid' : invoice.status}
+                            </Badge>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-ink-3">No invoices found</p>
+                  )}
+                </div>
+              </SectionCard>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };

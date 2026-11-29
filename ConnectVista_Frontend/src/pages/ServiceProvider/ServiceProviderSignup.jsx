@@ -1,7 +1,6 @@
 "use client";
 import { useState, useMemo } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   Eye,
   EyeOff,
@@ -17,15 +16,17 @@ import {
   Briefcase,
   Award,
   Home,
-  FileText,
-  DollarSign,
+  IndianRupee,
   AlertCircle,
   Wrench
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
-import resources from "../../resources";
 import toast from "react-hot-toast";
 import serviceCategoriesData from "../../data/services.json";
+import AuthShell from "../../components/Common/AuthShell";
+import Stepper from "../../components/Common/Stepper";
+import { Button, Input, Textarea, fieldBase } from "../../components/ui";
+import MapLocationPicker from "../../components/Common/MapLocationPicker";
 
 export default function ServiceProviderSignup() {
   const [currentStep, setCurrentStep] = useState(1);
@@ -60,8 +61,31 @@ export default function ServiceProviderSignup() {
     city: "",
     state: "",
     pinCode: "",
+    latitude: null,
+    longitude: null,
     languages: [],
   });
+
+  const handleAddressSelect = (addressData) => {
+    setFormData(prev => ({
+      ...prev,
+      street: addressData.street,
+      city: addressData.city,
+      state: addressData.state,
+      pinCode: addressData.pinCode,
+      latitude: addressData.latitude,
+      longitude: addressData.longitude
+    }));
+    
+    // Clear location errors
+    setErrors(prev => ({
+      ...prev,
+      street: "",
+      city: "",
+      state: "",
+      pinCode: ""
+    }));
+  };
 
   const [isLoading, setIsLoading] = useState(false);
   const [customLanguage, setCustomLanguage] = useState("");
@@ -146,6 +170,8 @@ export default function ServiceProviderSignup() {
         city: formData.city,
         state: formData.state,
         pinCode: formData.pinCode,
+        latitude: formData.latitude,
+        longitude: formData.longitude,
         languages: formData.languages,
         selectedServices: formData.selectedServices,
         selectedSubServices: formData.selectedSubServices,
@@ -261,11 +287,6 @@ export default function ServiceProviderSignup() {
     }
   };
 
-  const nextStep = () => {
-    if (validateStep(currentStep)) {
-      setCurrentStep(currentStep + 1);
-    }
-  };
 
   const prevStep = () => {
     if (currentStep > 1) {
@@ -273,9 +294,6 @@ export default function ServiceProviderSignup() {
     }
   };
 
-  const handleBackToHome = () => {
-    navigate("/")
-  }
 
   const steps = [
     { number: 1, title: "Business Info" },
@@ -284,690 +302,276 @@ export default function ServiceProviderSignup() {
     { number: 4, title: "Location" },
   ];
 
+  const pwToggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword(!showPassword)}
+      aria-label={showPassword ? "Hide password" : "Show password"}
+      aria-pressed={showPassword}
+      className="grid size-9 place-items-center rounded-control text-ink-3 hover:bg-surface-2 hover:text-ink cursor-pointer"
+    >
+      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+    </button>
+  );
+
+  const field = (name) => ({
+    id: name,
+    name,
+    value: formData[name],
+    onChange: handleChange,
+    error: errors[name] || undefined,
+  });
+
+  const chip = (active) =>
+    `inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand ${
+      active ? "border-brand-solid bg-brand-solid text-on-brand" : "border-line-strong bg-surface text-ink-2 hover:bg-surface-2"
+    }`;
+
+  const checkCls = "mt-0.5 size-4 shrink-0 accent-brand-solid cursor-pointer";
+
+  const setAddr = (key, transform) => (e) => {
+    const v = transform ? transform(e.target.value) : e.target.value;
+    setFormData((p) => ({ ...p, [key]: v }));
+    setErrors((p) => ({ ...p, [key]: "" }));
+  };
+
   return (
-    <div className="min-h-screen flex">
-      {/* Left Side - Illustration & Content */}
-      <div 
-        className="hidden lg:flex lg:w-1/2 relative overflow-hidden"
-        style={{ 
-          backgroundColor: 'var(--accent-dark)'
-        }}
-      >
-        {/* Back to Home Button - Top Left */}
-        <button
-          onClick={handleBackToHome}
-          className="absolute top-6 left-6 z-20 flex items-center gap-2 px-4 py-2 rounded-lg text-white hover:bg-white/10 transition-colors"
-          style={{ fontFamily: "var(--font-primary)" }}
-        >
-          <Home className="h-5 w-5" />
-          <span className="text-lg">Back to Home</span>
-        </button>
+    <AuthShell
+      width="md"
+      title="Join as a service provider"
+      subtitle="Create your business profile and start receiving local bookings."
+      seo={{ title: "Sign up as a provider", description: "Create a ConnectVista provider account to list your services and get booked by local customers." }}
+      back={{ to: "/signup", label: "Change account type" }}
+      asideTitle="Grow your business on reviews you have earned."
+      asidePoints={[
+        { icon: Check, text: "Verification is required before you can access the dashboard" },
+        { icon: Check, text: "Admin approval typically takes 24-48 hours" },
+        { icon: Check, text: "Manage bookings, invoices and payouts in one place" },
+      ]}
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link to="/login" className="font-semibold text-brand hover:underline underline-offset-4">Log in</Link>
+        </>
+      }
+    >
+      <Stepper steps={steps} current={currentStep} />
 
-         {/* Content Container */}
-        <div className="relative z-10 flex flex-col justify-center items-center w-full px-8 space-y-8">
-          {/* Illustration */}
-          <motion.div
-            className="w-auto h-[50vh] rounded-3xl shadow-2xl flex items-center justify-center overflow-hidden"
-            style={{ 
-              backgroundColor: 'var(--card-bg)',
-              borderColor: 'var(--card-bg)'
-            }}
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.8, delay: 0.2 }}
-          >
-            <img
-              src={resources.SignupIllustration.src}
-              alt="Provider Signup Illustration"
-              className="w-full h-full object-cover"
+      <form key={currentStep} className="rise mt-8 space-y-5" onSubmit={handleSubmit} noValidate>
+        {currentStep === 1 && (
+          <>
+            <Input label="Full name" required type="text" autoComplete="name" placeholder="Your full name" iconLeft={<User size={18} aria-hidden="true" />} {...field("name")} />
+            <Input label="Business name" required type="text" autoComplete="organization" placeholder="Your business name" iconLeft={<Building size={18} aria-hidden="true" />} {...field("businessName")} />
+            <Input label="Email address" required type="email" autoComplete="email" placeholder="business@example.com" iconLeft={<Mail size={18} aria-hidden="true" />} {...field("email")} />
+            <Input label="Phone number" required type="tel" autoComplete="tel" inputMode="numeric" placeholder="10-digit mobile number" iconLeft={<Phone size={18} aria-hidden="true" />} {...field("phone")} />
+          </>
+        )}
+
+        {currentStep === 2 && (
+          <>
+            <Input
+              label="Password"
+              required
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder="At least 6 characters"
+              iconLeft={<Lock size={18} aria-hidden="true" />}
+              iconRight={pwToggle}
+              {...field("password")}
             />
-          </motion.div>
-
-          {/* Welcome Text */}
-          <motion.div
-            className="text-center space-y-6 w-full max-w-md"
-            initial={{ y: 50, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.8, delay: 0.4 }}
-          >
-            <h2 className="text-3xl font-bold" style={{ color: 'var(--overlay-text)' }}>
-              Grow Your Business
-            </h2>
-            <div className="flex items-center justify-center space-x-3">
-              <span
-                className="text-5xl font-bold"
-                style={{ fontFamily: "ConnectVistaSecondary", color: 'var(--overlay-text)' }}
-              >
-                Connect
-                <span style={{ color: "var(--accent-color)" }}>Vista</span>
-              </span>
+            <Textarea
+              label="Business description"
+              rows={3}
+              maxLength={1000}
+              placeholder="Describe your business and services"
+              hint={`${formData.description.length}/1000 characters`}
+              {...field("description")}
+            />
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Input label="Experience (years)" required type="number" min="0" max="50" inputMode="numeric" placeholder="Years" iconLeft={<Briefcase size={18} aria-hidden="true" />} {...field("experienceYears")} />
+              <Input label="Starting price (INR)" required type="number" min="0" step="0.01" inputMode="decimal" placeholder="0.00" iconLeft={<IndianRupee size={18} aria-hidden="true" />} {...field("startingPrice")} />
             </div>
-            <p className="text-lg" style={{ color: 'var(--overlay-text)', opacity: 0.8 }}>
-              Join as a service provider and reach thousands of customers in your area
-            </p>
-            <div className="bg-white/10 p-4 rounded-lg">
-              <div className="flex items-center gap-2 text-white">
-                <Check className="h-5 w-5" />
-                <span>Verification required before accessing dashboard</span>
-              </div>
-              <div className="flex items-center gap-2 text-white mt-2">
-                <Check className="h-5 w-5" />
-                <span>Admin approval typically takes 24-48 hours</span>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      </div>
+            <Input
+              label="Emergency charge (INR)"
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              placeholder="Additional charge for emergency services"
+              iconLeft={<AlertCircle size={18} aria-hidden="true" />}
+              {...field("emergencyCharge")}
+            />
+            <Textarea label="Extra charge notes" rows={2} placeholder="Any additional charges or notes about pricing" {...field("extraChargeNote")} />
+          </>
+        )}
 
-      {/* Right Side - Signup Form */}
-      <div className="flex-1 flex items-center justify-center bg-white px-4 sm:px-6 lg:px-8">
-        <div className="max-w-md w-full space-y-8">
-          {/* Progress Steps */}
-          <motion.div
-            initial={{ y: -50, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.8 }}
-          >
-            <div className="text-center">
-              <motion.div
-                className="mx-auto w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg"
-                style={{ 
-                  background: 'var(--btn-bg)',
-                  boxShadow: 'var(--btn-hover)'
-                }}
-                whileHover={{ scale: 1.05 }}
-                transition={{ duration: 0.3 }}
-              >
-                <Building className="h-8 w-8 text-white" />
-              </motion.div>
-              <h2 className="mt-6 text-3xl font-extrabold text-gray-900">
-                Join as Service Provider
-              </h2>
-
-              {/* Step Indicator */}
-              <div className="mt-6 flex justify-between items-center">
-                {steps.map((step, index) => (
-                  <div key={step.number} className="flex items-center">
-                    <div
-                      className={`flex items-center justify-center w-10 h-10 rounded-full border-2 font-semibold ${
-                        currentStep >= step.number
-                          ? "border-[var(--accent-color)] text-white"
-                          : "border-gray-300 text-gray-500"
-                      }`}
-                      style={currentStep >= step.number ? { 
-                        backgroundColor: 'var(--accent-color)',
-                        borderColor: 'var(--accent-color)'
-                      } : {}}
-                    >
-                      {currentStep > step.number ? (
-                        <Check className="h-5 w-5" />
-                      ) : (
-                        step.number
-                      )}
-                    </div>
-                    {index < steps.length - 1 && (
-                      <div
-                        className={`w-16 h-1 ${
-                          currentStep > step.number
-                            ? "bg-[var(--accent-color)]"
-                            : "bg-gray-300"
-                        }`}
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <p className="mt-4 text-sm text-gray-600">
-                Step {currentStep} of 4: {steps[currentStep - 1]?.title}
-              </p>
-            </div>
-          </motion.div>
-
-          <AnimatePresence mode="wait">
-            <motion.form
-              key={currentStep}
-              className="mt-8 space-y-6"
-              onSubmit={handleSubmit}
-              initial={{ x: 300, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: -300, opacity: 0 }}
-              transition={{ duration: 0.3 }}
-            >
-              {/* Step 1: Business Information */}
-              {currentStep === 1 && (
-                <div className="space-y-4">
-                  <div className="relative">
-                    <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-2">
-                      Full Name *
-                    </label>
-                    <div className="relative">
-                      <User className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                      <input
-                        id="name"
-                        name="name"
-                        type="text"
-                        required
-                        value={formData.name}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.name ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="Your full name"
-                      />
-                    </div>
-                    {errors.name && <p className="mt-1 text-sm text-red-600">{errors.name}</p>}
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="businessName" className="block text-sm font-medium text-gray-700 mb-2">
-                      Business Name *
-                    </label>
-                    <div className="relative">
-                      <Building className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                      <input
-                        id="businessName"
-                        name="businessName"
-                        type="text"
-                        required
-                        value={formData.businessName}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.businessName ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="Your business name"
-                      />
-                    </div>
-                    {errors.businessName && <p className="mt-1 text-sm text-red-600">{errors.businessName}</p>}
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">
-                      Email Address *
-                    </label>
-                    <div className="relative">
-                      <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                      <input
-                        id="email"
-                        name="email"
-                        type="email"
-                        required
-                        value={formData.email}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.email ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="business@example.com"
-                      />
-                    </div>
-                    {errors.email && <p className="mt-1 text-sm text-red-600">{errors.email}</p>}
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-2">
-                      Phone Number *
-                    </label>
-                    <div className="relative">
-                      <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                      <input
-                        id="phone"
-                        name="phone"
-                        type="tel"
-                        required
-                        value={formData.phone}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.phone ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="+91 9876543210"
-                      />
-                    </div>
-                    {errors.phone && <p className="mt-1 text-sm text-red-600">{errors.phone}</p>}
-                  </div>
-                </div>
-              )}
-
-              {/* Step 2: Professional Details */}
-              {currentStep === 2 && (
-                <div className="space-y-4">
-                  <div className="relative">
-                    <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2">
-                      Password *
-                    </label>
-                    <div className="relative">
-                      <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                      <input
-                        id="password"
-                        name="password"
-                        type={showPassword ? "text" : "password"}
-                        required
-                        value={formData.password}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-12 py-4 pr-12 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.password ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="Create a secure password"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors duration-200"
-                      >
-                        {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                      </button>
-                    </div>
-                    {errors.password && <p className="mt-1 text-sm text-red-600">{errors.password}</p>}
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="description" className="block text-sm font-medium text-gray-700 mb-2">
-                      Business Description
-                    </label>
-                    <div className="relative">
-                      <FileText className="absolute left-3 top-4 h-5 w-5 text-gray-400" />
-                      <textarea
-                        id="description"
-                        name="description"
-                        rows={3}
-                        value={formData.description}
-                        onChange={handleChange}
-                        className="appearance-none relative block w-full px-12 py-4 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)] focus:border-[var(--accent-color)] transition-all duration-200 resize-none"
-                        placeholder="Describe your business/services (max 1000 characters)"
-                        maxLength={1000}
-                      />
-                    </div>
-                    <p className="mt-1 text-xs text-gray-500 text-right">
-                      {formData.description.length}/1000 characters
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="relative">
-                      <label htmlFor="experienceYears" className="block text-sm font-medium text-gray-700 mb-2">
-                        Experience (Years) *
+        {currentStep === 3 && (
+          <>
+            <fieldset aria-describedby={errors.services ? "services-err" : undefined}>
+              <legend className="text-sm font-medium text-ink">
+                Service categories <span className="text-danger" aria-hidden="true">*</span>
+              </legend>
+              <ul className={`mt-1.5 max-h-80 divide-y divide-line overflow-y-auto rounded-control border bg-surface ${errors.services ? "border-danger" : "border-line-strong"}`}>
+                {serviceCategories.map((category) => {
+                  const isSelected = formData.selectedServices.includes(category.id);
+                  const subs = category.subServices || [];
+                  return (
+                    <li key={category.id}>
+                      <label className="flex cursor-pointer items-start gap-3 px-3.5 py-3 hover:bg-surface-2">
+                        <input type="checkbox" checked={isSelected} onChange={() => handleServiceToggle(category.id)} className={checkCls} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-2 font-medium text-ink">
+                            <Wrench size={15} className="shrink-0 text-ink-3" aria-hidden="true" />
+                            {category.name}
+                          </span>
+                          <span className="mt-0.5 block text-sm text-ink-3">
+                            <span className="tnum">{subs.length}</span> sub-services available
+                          </span>
+                        </span>
                       </label>
-                      <div className="relative">
-                        <Briefcase className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                        <input
-                          id="experienceYears"
-                          name="experienceYears"
-                          type="number"
-                          min="0"
-                          max="50"
-                          required
-                          value={formData.experienceYears}
-                          onChange={handleChange}
-                          className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                            errors.experienceYears ? 'border-red-500' : 'border-gray-300'
-                          }`}
-                          placeholder="Years"
-                        />
-                      </div>
-                      {errors.experienceYears && <p className="mt-1 text-sm text-red-600">{errors.experienceYears}</p>}
-                    </div>
-
-                    <div className="relative">
-                      <label htmlFor="startingPrice" className="block text-sm font-medium text-gray-700 mb-2">
-                        Starting Price (₹) *
-                      </label>
-                      <div className="relative">
-                        <DollarSign className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                        <input
-                          id="startingPrice"
-                          name="startingPrice"
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          required
-                          value={formData.startingPrice}
-                          onChange={handleChange}
-                          className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                            errors.startingPrice ? 'border-red-500' : 'border-gray-300'
-                          }`}
-                          placeholder="0.00"
-                        />
-                      </div>
-                      {errors.startingPrice && <p className="mt-1 text-sm text-red-600">{errors.startingPrice}</p>}
-                    </div>
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="emergencyCharge" className="block text-sm font-medium text-gray-700 mb-2">
-                      Emergency Charge (₹)
-                    </label>
-                    <div className="relative">
-                      <AlertCircle className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                      <input
-                        id="emergencyCharge"
-                        name="emergencyCharge"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={formData.emergencyCharge}
-                        onChange={handleChange}
-                        className="appearance-none relative block w-full px-12 py-4 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)] focus:border-[var(--accent-color)] transition-all duration-200"
-                        placeholder="Additional charge for emergency services"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="extraChargeNote" className="block text-sm font-medium text-gray-700 mb-2">
-                      Extra Charge Notes
-                    </label>
-                    <textarea
-                      id="extraChargeNote"
-                      name="extraChargeNote"
-                      rows={2}
-                      value={formData.extraChargeNote}
-                      onChange={handleChange}
-                      className="appearance-none relative block w-full px-4 py-4 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)] focus:border-[var(--accent-color)] transition-all duration-200 resize-none"
-                      placeholder="Any additional charges or notes about pricing"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Step 3: Service Selection */}
-              {currentStep === 3 && (
-                <div className="space-y-4">
-                  <div className="relative">
-                    <label className="block text-sm font-medium text-gray-700 mb-4">
-                      Select Your Service Categories *
-                    </label>
-                    
-                    <div className="space-y-3 max-h-64 overflow-y-auto border border-gray-300 rounded-xl p-4">
-                      {serviceCategories.map(category => {
-                        const isSelected = formData.selectedServices.includes(category.id);
-                        return (
-                          <div key={category.id} className="space-y-2">
-                            <label className="flex items-start gap-3 p-3 rounded-lg hover:bg-gray-50 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => handleServiceToggle(category.id)}
-                                className="mt-1 h-4 w-4 text-[var(--accent-color)] border-gray-300 rounded focus:ring-[var(--accent-color)]"
-                              />
-                              <div className="flex-1">
-                                <div className="flex items-center gap-2">
-                                  <Wrench className="h-4 w-4 text-gray-500" />
-                                  <span className="font-medium text-gray-900">{category.name}</span>
-                                </div>
-                                <p className="text-sm text-gray-600 mt-1">
-                                  {category.subServices.length} sub-services available
-                                </p>
-                              </div>
-                            </label>
-                            
-                            {/* Sub-services */}
-                            {isSelected && (
-                              <div className="ml-7 pl-4 border-l-2 border-gray-200 space-y-1">
-                                <p className="text-xs font-medium text-gray-600 mb-2">
-                                  Optional sub-services:
-                                </p>
-                                <div className="grid grid-cols-1 gap-1 max-h-32 overflow-y-auto">
-                                  {category.subServices.slice(0, 8).map(subService => (
-                                    <label key={subService} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-gray-50 p-1 rounded">
-                                      <input
-                                        type="checkbox"
-                                        checked={(formData.selectedSubServices[category.id] || []).includes(subService)}
-                                        onChange={() => handleSubServiceToggle(category.id, subService)}
-                                        className="h-3 w-3 text-[var(--accent-color)] border-gray-300 rounded focus:ring-[var(--accent-color)]"
-                                      />
-                                      <span className="text-gray-700">{subService}</span>
-                                    </label>
-                                  ))}
-                                  {category.subServices.length > 8 && (
-                                    <p className="text-xs text-gray-500 italic">
-                                      +{category.subServices.length - 8} more available
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            )}
+                      {isSelected && subs.length > 0 && (
+                        <div className="bg-surface-2 px-3.5 pb-3 pl-10">
+                          <p className="py-2 text-xs font-medium text-ink-2">Optional sub-services</p>
+                          <div className="flex flex-wrap gap-2">
+                            {subs.slice(0, 8).map((sub) => {
+                              const on = (formData.selectedSubServices[category.id] || []).includes(sub);
+                              return (
+                                <label key={sub} className={chip(on)}>
+                                  <input type="checkbox" className="sr-only" checked={on} onChange={() => handleSubServiceToggle(category.id, sub)} />
+                                  {on && <Check size={14} aria-hidden="true" />}
+                                  {sub}
+                                </label>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
-                    
-                    {errors.services && <p className="mt-1 text-sm text-red-600">{errors.services}</p>}
-                  </div>
+                          {subs.length > 8 && <p className="mt-2 text-xs text-ink-3">+{subs.length - 8} more available</p>}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {errors.services && <p id="services-err" role="alert" className="mt-1.5 text-sm text-danger">{errors.services}</p>}
+            </fieldset>
 
-                  {/* Custom Service Option */}
-                  <div className="mt-6">
-                    <label className="flex items-start gap-3 p-4 border border-gray-300 rounded-xl hover:bg-gray-50 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.hasCustomService}
-                        onChange={handleCustomServiceToggle}
-                        className="mt-1 h-4 w-4 text-[var(--accent-color)] border-gray-300 rounded focus:ring-[var(--accent-color)]"
-                      />
-                      <div className="flex-1">
-                        <span className="font-medium text-gray-900">Other (Not listed)</span>
-                        <p className="text-sm text-gray-600 mt-1">
-                          Describe a custom service not available in the list above
-                        </p>
-                      </div>
-                    </label>
-                    
-                    {formData.hasCustomService && (
-                      <div className="mt-3">
-                        <textarea
-                          value={formData.customService}
-                          onChange={(e) => setFormData(prev => ({ ...prev, customService: e.target.value }))}
-                          className={`w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 resize-none ${
-                            errors.customService ? 'border-red-500' : 'border-gray-300'
-                          }`}
-                          rows={3}
-                          placeholder="Describe your custom service in detail..."
-                        />
-                        {errors.customService && <p className="mt-1 text-sm text-red-600">{errors.customService}</p>}
-                        <p className="mt-1 text-xs text-gray-500">
-                          This will be submitted as a pending service request for admin approval
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Step 4: Location Information */}
-              {currentStep === 4 && (
-                <div className="space-y-4">
-                  <div className="relative">
-                    <label htmlFor="street" className="block text-sm font-medium text-gray-700 mb-2">
-                      Street Address *
-                    </label>
-                    <div className="relative">
-                      <MapPin className="absolute left-3 top-4 h-5 w-5 text-gray-400" />
-                      <textarea
-                        id="street"
-                        name="street"
-                        rows={3}
-                        required
-                        value={formData.street}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-12 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 resize-none ${
-                          errors.street ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="Complete street address"
-                      />
-                    </div>
-                    {errors.street && <p className="mt-1 text-sm text-red-600">{errors.street}</p>}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="relative">
-                      <label htmlFor="city" className="block text-sm font-medium text-gray-700 mb-2">
-                        City *
-                      </label>
-                      <input
-                        id="city"
-                        name="city"
-                        type="text"
-                        required
-                        value={formData.city}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-4 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.city ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="City"
-                      />
-                      {errors.city && <p className="mt-1 text-sm text-red-600">{errors.city}</p>}
-                    </div>
-
-                    <div className="relative">
-                      <label htmlFor="state" className="block text-sm font-medium text-gray-700 mb-2">
-                        State *
-                      </label>
-                      <input
-                        id="state"
-                        name="state"
-                        type="text"
-                        required
-                        value={formData.state}
-                        onChange={handleChange}
-                        className={`appearance-none relative block w-full px-4 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                          errors.state ? 'border-red-500' : 'border-gray-300'
-                        }`}
-                        placeholder="State"
-                      />
-                      {errors.state && <p className="mt-1 text-sm text-red-600">{errors.state}</p>}
-                    </div>
-                  </div>
-
-                  <div className="relative">
-                    <label htmlFor="pinCode" className="block text-sm font-medium text-gray-700 mb-2">
-                      PIN Code *
-                    </label>
-                    <input
-                      id="pinCode"
-                      name="pinCode"
-                      type="text"
-                      required
-                      value={formData.pinCode}
-                      onChange={handleChange}
-                      className={`appearance-none relative block w-full px-4 py-4 border placeholder-gray-500 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:border-[var(--accent-color)] transition-all duration-200 ${
-                        errors.pinCode ? 'border-red-500' : 'border-gray-300'
-                      }`}
-                      placeholder="PIN Code"
-                    />
-                    {errors.pinCode && <p className="mt-1 text-sm text-red-600">{errors.pinCode}</p>}
-                  </div>
-
-                  <div className="relative">
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Languages Spoken
-                    </label>
-                    <div className="flex flex-wrap gap-2 mb-2">
-                      {languages.map(language => (
-                        <button
-                          key={language}
-                          type="button"
-                          onClick={() => handleLanguageToggle(language)}
-                          className={`px-3 py-1 rounded-full text-sm transition-colors ${
-                            formData.languages.includes(language)
-                              ? 'bg-[var(--accent-color)] text-white'
-                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                          }`}
-                        >
-                          {language}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={customLanguage}
-                        onChange={(e) => setCustomLanguage(e.target.value)}
-                        onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), addCustomLanguage())}
-                        className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)]"
-                        placeholder="Add custom language"
-                      />
-                      <button
-                        type="button"
-                        onClick={addCustomLanguage}
-                        className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors"
-                      >
-                        Add
-                      </button>
-                    </div>
-                    {formData.languages.length > 0 && (
-                      <div className="mt-2">
-                        <p className="text-sm text-gray-600">Selected: {formData.languages.join(', ')}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Navigation Buttons */}
-              <div className="flex space-x-4">
-                {currentStep > 1 && (
-                  <motion.button
-                    type="button"
-                    onClick={prevStep}
-                    className="flex-1 inline-flex justify-center items-center py-4 px-4 border border-gray-300 rounded-xl text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 transition-all duration-200"
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <ArrowLeft className="h-5 w-5 mr-2" />
-                    Previous
-                  </motion.button>
-                )}
-
-                <motion.button
-                  type="submit"
-                  disabled={isLoading}
-                  className="flex-1 inline-flex justify-center items-center py-4 px-4 border border-transparent text-sm font-medium rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-offset-2 transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
-                  style={{ 
-                    background: 'var(--btn-bg)',
-                    boxShadow: 'var(--btn-hover)'
+            <div>
+              <label className="flex cursor-pointer items-start gap-3 rounded-control border border-line-strong bg-surface p-4 hover:bg-surface-2">
+                <input type="checkbox" checked={formData.hasCustomService} onChange={handleCustomServiceToggle} className={checkCls} />
+                <span>
+                  <span className="font-medium text-ink">Other (not listed)</span>
+                  <span className="mt-0.5 block text-sm text-ink-2">Describe a custom service that is not in the list above.</span>
+                </span>
+              </label>
+              {formData.hasCustomService && (
+                <Textarea
+                  wrapperClassName="mt-3"
+                  id="customService"
+                  label="Custom service"
+                  required
+                  rows={3}
+                  placeholder="Describe your custom service in detail"
+                  value={formData.customService}
+                  onChange={(e) => {
+                    setFormData((prev) => ({ ...prev, customService: e.target.value }));
+                    if (errors.customService) setErrors((prev) => ({ ...prev, customService: "" }));
                   }}
-                  whileHover={{ scale: isLoading ? 1 : 1.02 }}
-                  whileTap={{ scale: isLoading ? 1 : 0.98 }}
-                >
-                  {isLoading ? (
-                    <motion.div
-                      animate={{ rotate: 360 }}
-                      transition={{
-                        duration: 1,
-                        repeat: Infinity,
-                        ease: "linear",
-                      }}
-                      className="w-6 h-6 border-2 border-white border-t-transparent rounded-full"
-                    />
-                  ) : currentStep === 4 ? (
-                    <>
-                      <Check className="h-5 w-5 mr-2" />
-                      Complete Registration
-                    </>
-                  ) : (
-                    <>
-                      Next
-                      <ArrowRight className="h-5 w-5 ml-2" />
-                    </>
-                  )}
-                </motion.button>
-              </div>
+                  error={errors.customService || undefined}
+                  hint="Submitted as a pending service request for admin approval."
+                />
+              )}
+            </div>
+          </>
+        )}
 
-              {/* Login Link */}
-              <div className="text-center">
-                <p className="text-sm text-gray-600">
-                  Already have an account?{" "}
-                  <Link
-                    to="/login"
-                    className="font-medium transition-colors duration-200"
-                    style={{ color: 'var(--accent-color)' }}
-                  >
-                    Sign in
-                  </Link>
-                </p>
+        {currentStep === 4 && (
+          <>
+            <div>
+              <p className="text-sm font-medium text-ink">
+                Business location <span className="text-danger" aria-hidden="true">*</span>
+              </p>
+              <p className="mb-3 mt-0.5 text-sm text-ink-3">Use the map picker, or enter your address manually below.</p>
+              <MapLocationPicker onLocationSelect={handleAddressSelect} />
+            </div>
+
+            <div className="space-y-5">
+              <h2 className="text-h3 font-semibold text-ink">Address details</h2>
+              <Input label="Street address / area" required id="street" name="street" autoComplete="street-address" placeholder="Street address / Area" iconLeft={<Home size={18} aria-hidden="true" />} value={formData.street} onChange={setAddr("street")} error={errors.street || undefined} />
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Input label="City" required id="city" name="city" autoComplete="address-level2" placeholder="City" iconLeft={<Building size={18} aria-hidden="true" />} value={formData.city} onChange={setAddr("city")} error={errors.city || undefined} />
+                <Input label="State" required id="state" name="state" autoComplete="address-level1" placeholder="State" iconLeft={<MapPin size={18} aria-hidden="true" />} value={formData.state} onChange={setAddr("state")} error={errors.state || undefined} />
               </div>
-            </motion.form>
-          </AnimatePresence>
+              <Input label="PIN code" required id="pinCode" name="pinCode" inputMode="numeric" maxLength={6} autoComplete="postal-code" placeholder="6-digit PIN code" iconLeft={<Mail size={18} aria-hidden="true" />} value={formData.pinCode} onChange={setAddr("pinCode", (v) => v.replace(/\D/g, "").slice(0, 6))} error={errors.pinCode || undefined} />
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Input label="Latitude (optional)" id="latitude" type="number" step="any" placeholder="Latitude" value={formData.latitude || ""} onChange={(e) => setFormData((p) => ({ ...p, latitude: parseFloat(e.target.value) || null }))} />
+                <Input label="Longitude (optional)" id="longitude" type="number" step="any" placeholder="Longitude" value={formData.longitude || ""} onChange={(e) => setFormData((p) => ({ ...p, longitude: parseFloat(e.target.value) || null }))} />
+              </div>
+            </div>
+
+            {(formData.city || formData.street) && (
+              <div className="rounded-control bg-success-soft p-4" role="status">
+                <div className="flex items-start gap-3">
+                  <MapPin size={18} className="mt-0.5 shrink-0 text-success" aria-hidden="true" />
+                  <div className="min-w-0 text-sm">
+                    <p className="font-semibold text-ink">Address summary</p>
+                    <p className="mt-0.5 break-words text-ink-2">
+                      {[formData.street, formData.city, formData.state].filter(Boolean).join(", ")}
+                      {formData.pinCode && ` - ${formData.pinCode}`}
+                    </p>
+                    {formData.latitude && formData.longitude && (
+                      <p className="tnum mt-1 text-xs text-ink-3">{Number(formData.latitude).toFixed(4)}, {Number(formData.longitude).toFixed(4)}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <fieldset>
+              <legend className="text-sm font-medium text-ink">Languages spoken</legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {[...languages, ...formData.languages.filter((l) => !languages.includes(l))].map((language) => {
+                  const on = formData.languages.includes(language);
+                  return (
+                    <button key={language} type="button" aria-pressed={on} onClick={() => handleLanguageToggle(language)} className={chip(on)}>
+                      {on && <Check size={14} aria-hidden="true" />}
+                      {language}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-3 flex gap-2">
+                <input
+                  type="text"
+                  aria-label="Add a custom language"
+                  value={customLanguage}
+                  onChange={(e) => setCustomLanguage(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addCustomLanguage())}
+                  className={`${fieldBase} h-11 min-w-0 flex-1`}
+                  placeholder="Add custom language"
+                />
+                <Button type="button" variant="secondary" onClick={addCustomLanguage}>Add</Button>
+              </div>
+            </fieldset>
+          </>
+        )}
+
+        <div className="flex gap-3 pt-2">
+          {currentStep > 1 && (
+            <Button type="button" variant="secondary" size="lg" onClick={prevStep} iconLeft={<ArrowLeft size={18} aria-hidden="true" />} className="flex-1">
+              Previous
+            </Button>
+          )}
+          <Button
+            type="submit"
+            size="lg"
+            loading={isLoading}
+            className="flex-1"
+            iconLeft={currentStep === 4 ? <Check size={18} aria-hidden="true" /> : undefined}
+            iconRight={currentStep === 4 ? undefined : <ArrowRight size={18} aria-hidden="true" />}
+          >
+            {currentStep === 4 ? "Complete registration" : "Next"}
+          </Button>
         </div>
-      </div>
-    </div>
+      </form>
+    </AuthShell>
   );
 }

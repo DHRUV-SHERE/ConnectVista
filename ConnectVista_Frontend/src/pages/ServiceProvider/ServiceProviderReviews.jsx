@@ -1,1137 +1,353 @@
-import { Star, ThumbsUp, MessageSquare, TrendingUp, TrendingDown, Download, Calendar, AlertCircle, CheckCircle, Clock, Search } from 'lucide-react';
-import { useState, useMemo, useCallback } from 'react';
+import { memo, useState, useMemo, useCallback, useEffect } from 'react';
+import { Star, MessageSquare, Search, RefreshCw, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, CornerDownRight } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { reviewsProviderAPI } from '../../services/providerBookingsAPI';
+import { useSocket } from '../../contexts/SocketContext';
+import {
+  Button, Input, Select, Textarea, Card, Modal, Skeleton, EmptyState, Tabs, PageHeader, cx,
+} from '../../components/ui';
 
-const Reviews = () => {
-  const [replyingTo, setReplyingTo] = useState(null);
-  const [replyText, setReplyText] = useState('');
-  const [activeFilter, setActiveFilter] = useState('all');
-  const [searchQuery, setSearchQuery] = useState('');
+const barTone = (stars) => (stars >= 4 ? 'bg-success' : stars === 3 ? 'bg-warning' : 'bg-danger');
 
-  // Enhanced reviews data without avatars
-  const reviews = [
-    {
-      id: 1,
-      author: 'John Smith',
-      rating: 5,
-      date: '2024-01-15',
-      timeAgo: '2 weeks ago',
-      text: 'Excellent service! They fixed our leaking pipe quickly and professionally. Very satisfied with the work and would definitely recommend to anyone needing plumbing services.',
-      service: 'Emergency Pipe Repair',
-      bookingId: 'BK-2024-001',
-      helpful: 12,
-      verified: true,
-      sentiment: 'positive',
-      replied: false,
-      customerType: 'returning',
-      read: true,
-    },
-    {
-      id: 2,
-      author: 'Mary Johnson',
-      rating: 5,
-      date: '2024-01-05',
-      timeAgo: '1 month ago',
-      text: 'Very responsive and professional. They came out the same day for our emergency and fixed everything perfectly. Great communication throughout the entire process.',
-      service: 'Bathroom Renovation',
-      bookingId: 'BK-2024-002',
-      helpful: 8,
-      verified: true,
-      sentiment: 'positive',
-      replied: true,
-      reply: {
-        text: 'Thank you so much for your kind words! We\'re always here for emergencies and value customers like you. Looking forward to serving you again in the future.',
-        date: '2024-01-06',
-        timeAgo: '1 month ago'
-      },
-      customerType: 'new',
-      read: true,
-    },
-    {
-      id: 3,
-      author: 'David Lee',
-      rating: 4,
-      date: '2023-12-20',
-      timeAgo: '2 months ago',
-      text: 'Good work overall. The plumber was knowledgeable and fixed the issue. Price was fair compared to other quotes. Would use again for future plumbing needs.',
-      service: 'Drain Cleaning',
-      bookingId: 'BK-2024-003',
-      helpful: 5,
-      verified: true,
-      sentiment: 'neutral',
-      replied: false,
-      customerType: 'returning',
-      read: false,
-    },
-  ];
+const formatDate = (d) =>
+  new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
-  // Comprehensive stats data
-  const stats = useMemo(() => ({
-    averageRating: 4.8,
-    totalReviews: 156,
-    thisMonth: 12,
-    lastMonth: 10,
-    ratingChange: '+20%',
-    responseRate: '94%',
-    avgResponseTime: '4.2 hours',
-    breakdown: [
-      { stars: 5, count: 120, percentage: 77, color: '#10b981' },
-      { stars: 4, count: 25, percentage: 16, color: '#3b82f6' },
-      { stars: 3, count: 8, percentage: 5, color: '#f59e0b' },
-      { stars: 2, count: 2, percentage: 1, color: '#f97316' },
-      { stars: 1, count: 1, percentage: 1, color: '#ef4444' },
-    ],
-    sentiment: {
-      positive: 82,
-      neutral: 15,
-      negative: 3,
-    }
-  }), []);
+const initials = (name) =>
+  name ? name.split(' ').filter(Boolean).map((n) => n[0]).join('').toUpperCase().slice(0, 2) : 'C';
 
-  // Filter options
-  const filters = [
-    { value: 'all', label: 'All Reviews', count: reviews.length },
-    { value: 'unread', label: 'Unread', count: reviews.filter(r => !r.read).length },
-    { value: 'unreplied', label: 'Unreplied', count: reviews.filter(r => !r.replied).length },
-    { value: '5-stars', label: '5 Stars', count: reviews.filter(r => r.rating === 5).length },
-    { value: '1-2-stars', label: 'Needs Attention', count: reviews.filter(r => r.rating <= 2).length },
-  ];
+function useDebounced(value, delay = 300) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
 
-  // Filter and search reviews
-  const filteredReviews = useMemo(() => {
-    let result = reviews;
-    
-    if (activeFilter === 'unread') {
-      result = result.filter(r => !r.read);
-    } else if (activeFilter === 'unreplied') {
-      result = result.filter(r => !r.replied);
-    } else if (activeFilter === '5-stars') {
-      result = result.filter(r => r.rating === 5);
-    } else if (activeFilter === '1-2-stars') {
-      result = result.filter(r => r.rating <= 2);
-    }
-    
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      result = result.filter(r => 
-        r.author.toLowerCase().includes(query) ||
-        r.text.toLowerCase().includes(query) ||
-        r.service.toLowerCase().includes(query)
-      );
-    }
-    
-    return result;
-  }, [activeFilter, searchQuery]);
-
-  const handleReply = useCallback((reviewId) => {
-    if (!replyText.trim()) {
-      alert('Please write a reply before posting.');
-      return;
-    }
-    
-    alert('Reply posted! Your response has been published.');
-    setReplyingTo(null);
-    setReplyText('');
-  }, [replyText]);
-
-  const handleMarkAsRead = useCallback((reviewId) => {
-    alert('Review marked as read.');
-  }, []);
-
-  const handleReportReview = useCallback((reviewId) => {
-    const reason = prompt('Please specify the reason for reporting this review:');
-    if (reason) {
-      alert('Review reported. Our team will review it shortly.');
-    }
-  }, []);
-
-  const getSentimentIcon = (sentiment) => {
-    switch (sentiment) {
-      case 'positive': return <TrendingUp size={16} color="#10b981" />;
-      case 'negative': return <TrendingDown size={16} color="#ef4444" />;
-      default: return <TrendingUp size={16} color="#f59e0b" />;
-    }
-  };
-
-  const getSentimentColor = (sentiment) => {
-    switch (sentiment) {
-      case 'positive': return '#10b981';
-      case 'negative': return '#ef4444';
-      default: return '#f59e0b';
-    }
-  };
-
-  // Customer initial avatar
-  const getCustomerInitial = (name) => {
-    return name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
-  };
-
+function Stars({ value, size = 16 }) {
   return (
-    <div  
-      style={{ 
-        display: 'flex', 
-        flexDirection: 'column', 
-        gap: '1.5rem',
-        backgroundColor: 'var(--background)',
-        color: 'var(--text-color)',
-        padding: '1rem',
-        width: '100%',
-        maxWidth: '100%',
-        boxSizing: 'border-box'
-      }}
-    >
-      {/* Header */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}>
-        <div style={{ width: '100%' }}>
-          <h1 style={{
-            fontSize: 'clamp(1.5rem, 5vw, 2rem)',
-            fontWeight: 'bold',
-            margin: '0 0 0.5rem 0'
-          }}>Reviews & Ratings</h1>
-          <p style={{
-            color: 'var(--text-color)',
-            opacity: 0.8,
-            fontSize: 'clamp(0.875rem, 3vw, 1.125rem)',
-            margin: 0
-          }}>Manage customer feedback, respond to reviews, and track your reputation</p>
-        </div>
+    <span className="inline-flex gap-0.5" role="img" aria-label={`${value} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <Star
+          key={i}
+          size={size}
+          aria-hidden="true"
+          className={i <= Math.round(value) ? 'fill-sun text-sun' : 'text-line-strong'}
+        />
+      ))}
+    </span>
+  );
+}
 
-        {/* Search and Filters */}
-        <div style={{ width: '100%' }}>
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1rem',
-            width: '100%'
-          }}>
-            {/* Search Bar */}
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem',
-              backgroundColor: 'var(--card-bg)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '0.75rem',
-              padding: '0.75rem 1rem',
-              width: '100%',
-              boxSizing: 'border-box'
-            }}>
-              <Search size={20} style={{ opacity: 0.5, flexShrink: 0 }} />
-              <input
-                type="text"
-                placeholder="Search reviews by customer, service, or content..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{
-                  flex: 1,
-                  border: 'none',
-                  background: 'transparent',
-                  color: 'var(--text-color)',
-                  fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                  outline: 'none',
-                  minWidth: '0',
-                  width: '100%'
-                }}
-              />
-            </div>
-            
-            {/* Action Buttons */}
-            <div style={{
-              display: 'flex',
-              gap: '0.75rem',
-              flexWrap: 'wrap',
-              width: '100%'
-            }}>
-              <button style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem',
-                padding: '0.75rem 1.25rem',
-                backgroundColor: 'var(--accent-color)',
-                border: 'none',
-                borderRadius: '0.75rem',
-                color: 'white',
-                fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                flex: '1 1 auto',
-                minWidth: '120px',
-                width: '100%'
-              }}>
-                <Download size={18} />
-                Export Reviews
-              </button>
-            </div>
+const ReviewItem = memo(function ReviewItem({ review, onReply }) {
+  const name = review.seekerId?.name || 'Anonymous customer';
+  const replied = Boolean(review.providerReply?.text);
+  return (
+    <li className="py-5 first:pt-0 last:pb-0">
+      <div className="flex items-start gap-3">
+        <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-semibold text-brand-ink">
+          {initials(review.seekerId?.name)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <p className="font-semibold text-ink break-words">{name}</p>
+            <time dateTime={review.createdAt} className="text-sm text-ink-3">{formatDate(review.createdAt)}</time>
           </div>
-        </div>
-      </div>
+          <div className="mt-1"><Stars value={review.rating} size={15} /></div>
+          {review.reviewText && <p className="mt-2 text-ink-2 break-words whitespace-pre-line">{review.reviewText}</p>}
 
-      {/* Stats Overview */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
-        gap: '1rem',
-        width: '100%'
-      }}>
-        {/* Overall Rating Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '1rem',
-          padding: '1.25rem',
-          textAlign: 'center',
-          transition: 'transform 0.2s',
-          width: '100%',
-          boxSizing: 'border-box'
-        }}>
-          <div style={{
-            fontSize: 'clamp(2rem, 8vw, 3rem)',
-            fontWeight: 'bold',
-            marginBottom: '0.5rem',
-            color: 'var(--accent-color)',
-            lineHeight: '1'
-          }}>{stats.averageRating}</div>
-          <div style={{
-            display: 'flex',
-            justifyContent: 'center',
-            gap: '0.25rem',
-            marginBottom: '1rem',
-            flexWrap: 'wrap'
-          }}>
-            {[...Array(5)].map((_, i) => (
-              <Star
-                key={i}
-                style={{
-                  height: 'clamp(1.25rem, 4vw, 1.5rem)',
-                  width: 'clamp(1.25rem, 4vw, 1.5rem)',
-                  fill: i < Math.floor(stats.averageRating) ? 'var(--accent-color)' : 'transparent',
-                  color: i < Math.floor(stats.averageRating) ? 'var(--accent-color)' : 'var(--text-color)',
-                  opacity: i < Math.floor(stats.averageRating) ? 1 : 0.3
-                }}
-              />
-            ))}
-          </div>
-          <div style={{
-            display: 'flex',
-            justifyContent: 'center',
-            gap: '1rem',
-            marginBottom: '0.5rem',
-            flexWrap: 'wrap'
-          }}>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{
-                fontSize: 'clamp(1rem, 4vw, 1.25rem)',
-                fontWeight: 'bold',
-                color: 'var(--text-color)'
-              }}>{stats.totalReviews}</div>
-              <div style={{
-                fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                opacity: 0.7
-              }}>Total Reviews</div>
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{
-                fontSize: 'clamp(1rem, 4vw, 1.25rem)',
-                fontWeight: 'bold',
-                color: '#10b981',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.25rem'
-              }}>
-                <TrendingUp size={16} />
-                {stats.ratingChange}
-              </div>
-              <div style={{
-                fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                opacity: 0.7
-              }}>This Month</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Response Metrics Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '1rem',
-          padding: '1.25rem',
-          transition: 'transform 0.2s',
-          width: '100%',
-          boxSizing: 'border-box'
-        }}>
-          <h3 style={{
-            fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-            fontWeight: '600',
-            margin: '0 0 1rem 0',
-            color: 'var(--text-color)'
-          }}>Response Performance</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <MessageSquare size={16} style={{ opacity: 0.7 }} />
-                <span style={{ fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)' }}>Response Rate</span>
-              </div>
-              <span style={{
-                fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                fontWeight: 'bold',
-                color: '#10b981'
-              }}>{stats.responseRate}</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Clock size={16} style={{ opacity: 0.7 }} />
-                <span style={{ fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)' }}>Avg. Response Time</span>
-              </div>
-              <span style={{
-                fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                fontWeight: 'bold',
-                color: stats.avgResponseTime.includes('hours') ? '#3b82f6' : '#10b981'
-              }}>{stats.avgResponseTime}</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Calendar size={16} style={{ opacity: 0.7 }} />
-                <span style={{ fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)' }}>This Month's Reviews</span>
-              </div>
-              <span style={{
-                fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                fontWeight: 'bold',
-                color: 'var(--accent-color)'
-              }}>{stats.thisMonth}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Rating Distribution Card */}
-        <div style={{
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '1rem',
-          padding: '1.25rem',
-          transition: 'transform 0.2s',
-          width: '100%',
-          boxSizing: 'border-box'
-        }}>
-          <h3 style={{
-            fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-            fontWeight: '600',
-            margin: '0 0 1rem 0',
-            color: 'var(--text-color)'
-          }}>Rating Distribution</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            {stats.breakdown.map((item) => (
-              <div key={item.stars} style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                flexWrap: 'wrap'
-              }}>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.25rem',
-                  width: '2.5rem',
-                  flexShrink: 0
-                }}>
-                  <span style={{
-                    fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                    fontWeight: '500'
-                  }}>{item.stars}</span>
-                  <Star style={{
-                    height: 'clamp(0.875rem, 3vw, 1rem)',
-                    width: 'clamp(0.875rem, 3vw, 1rem)',
-                    fill: item.color,
-                    color: item.color
-                  }} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{
-                    height: '0.5rem',
-                    backgroundColor: 'var(--border-color)',
-                    borderRadius: '9999px',
-                    overflow: 'hidden'
-                  }}>
-                    <div
-                      style={{
-                        height: '100%',
-                        backgroundColor: item.color,
-                        transition: 'all 0.3s ease',
-                        width: `${item.percentage}%`
-                      }}
-                    />
-                  </div>
-                </div>
-                <div style={{ width: '3rem', textAlign: 'right', flexShrink: 0 }}>
-                  <span style={{
-                    fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                    fontWeight: '600',
-                    color: item.color
-                  }}>
-                    {item.percentage}%
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div style={{
-        backgroundColor: 'var(--card-bg)',
-        border: '1px solid var(--border-color)',
-        borderRadius: '1rem',
-        overflow: 'hidden',
-        width: '100%'
-      }}>
-        {/* Header with Filters */}
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '1rem',
-          padding: '1.25rem 1.25rem 0 1.25rem',
-          width: '100%',
-          boxSizing: 'border-box'
-        }}>
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1rem',
-            width: '100%'
-          }}>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-start',
-              flexWrap: 'wrap',
-              gap: '1rem',
-              width: '100%'
-            }}>
-              <h2 style={{
-                fontSize: 'clamp(1.25rem, 4vw, 1.5rem)',
-                fontWeight: '600',
-                margin: 0
-              }}>Customer Reviews</h2>
-            </div>
-
-            {/* Tabs */}
-            <div style={{
-              display: 'flex',
-              overflowX: 'auto',
-              gap: '0.5rem',
-              paddingBottom: '1rem',
-              width: '100%',
-              scrollbarWidth: 'none',
-              msOverflowStyle: 'none'
-            }}>
-              {filters.map((filter) => (
-                <button
-                  key={filter.value}
-                  onClick={() => setActiveFilter(filter.value)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    padding: '0.625rem 1.25rem',
-                    backgroundColor: activeFilter === filter.value ? 'var(--accent-color)' : 'var(--card-bg)',
-                    color: activeFilter === filter.value ? 'white' : 'var(--text-color)',
-                    border: `1px solid ${activeFilter === filter.value ? 'var(--accent-color)' : 'var(--border-color)'}`,
-                    borderRadius: '0.75rem',
-                    cursor: 'pointer',
-                    fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                    fontWeight: '500',
-                    whiteSpace: 'nowrap',
-                    transition: 'all 0.2s',
-                    flexShrink: 0
-                  }}
-                >
-                  {filter.label}
-                  <span style={{
-                    backgroundColor: activeFilter === filter.value ? 'rgba(255,255,255,0.2)' : 'var(--border-color)',
-                    color: activeFilter === filter.value ? 'white' : 'var(--text-color)',
-                    padding: '0.125rem 0.5rem',
-                    borderRadius: '9999px',
-                    fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)'
-                  }}>
-                    {filter.count}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Reviews List */}
-        <div style={{ 
-          padding: '1.25rem', 
-          display: 'flex', 
-          flexDirection: 'column', 
-          gap: '1rem',
-          width: '100%',
-          boxSizing: 'border-box'
-        }}>
-          {filteredReviews.length === 0 ? (
-            <div style={{
-              textAlign: 'center',
-              padding: '3rem 1rem',
-              width: '100%'
-            }}>
-              <MessageSquare size={48} style={{ 
-                margin: '0 auto 1rem', 
-                opacity: 0.5 
-              }} />
-              <h3 style={{
-                fontSize: 'clamp(1.25rem, 4vw, 1.5rem)',
-                fontWeight: '600',
-                marginBottom: '0.5rem'
-              }}>No reviews found</h3>
-              <p style={{ 
-                opacity: 0.7,
-                fontSize: 'clamp(0.875rem, 3vw, 1rem)'
-              }}>Try adjusting your filters or search criteria</p>
+          {replied ? (
+            <div className="mt-3 rounded-control bg-surface-2 p-3">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                <CornerDownRight size={14} aria-hidden="true" className="text-ink-3" />
+                Your reply
+              </p>
+              <p className="mt-1 text-sm text-ink-2 break-words whitespace-pre-line">{review.providerReply.text}</p>
             </div>
           ) : (
-            filteredReviews.map((review) => (
-              <div 
-                key={review.id} 
-                style={{ 
-                  backgroundColor: review.read ? 'var(--background)' : 'rgba(var(--accent-rgb), 0.05)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.75rem',
-                  padding: '1.25rem',
-                  transition: 'all 0.2s',
-                  position: 'relative',
-                  width: '100%',
-                  boxSizing: 'border-box'
-                }}
-              >
-                {/* Unread Indicator */}
-                {!review.read && (
-                  <div style={{
-                    position: 'absolute',
-                    top: '-6px',
-                    left: '1rem',
-                    backgroundColor: 'var(--accent-color)',
-                    color: 'white',
-                    padding: '0.25rem 0.75rem',
-                    borderRadius: '9999px',
-                    fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                    fontWeight: '600'
-                  }}>
-                    NEW
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}>
-                  {/* Review Header - Clean layout without avatar */}
-                  <div style={{ 
-                    display: 'flex', 
-                    flexDirection: 'column',
-                    gap: '0.75rem',
-                    width: '100%'
-                  }}>
-                    <div style={{ 
-                      display: 'flex', 
-                      justifyContent: 'space-between',
-                      alignItems: 'flex-start',
-                      flexWrap: 'wrap',
-                      gap: '1rem',
-                      width: '100%'
-                    }}>
-                      {/* Customer Info with Initial Circle */}
-                      <div style={{ 
-                        display: 'flex', 
-                        alignItems: 'center',
-                        gap: '0.75rem'
-                      }}>
-                        {/* Customer Initial Circle */}
-                        <div style={{
-                          width: '40px',
-                          height: '40px',
-                          borderRadius: '50%',
-                          backgroundColor: 'var(--accent-color)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: 'white',
-                          fontWeight: 'bold',
-                          fontSize: '1rem',
-                          flexShrink: 0
-                        }}>
-                          {getCustomerInitial(review.author)}
-                        </div>
-                        
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            flexWrap: 'wrap'
-                          }}>
-                            <p style={{ 
-                              fontWeight: '600', 
-                              fontSize: 'clamp(1rem, 4vw, 1.125rem)',
-                              margin: 0
-                            }}>{review.author}</p>
-                            {review.verified && (
-                              <span style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '0.25rem',
-                                padding: '0.125rem 0.5rem',
-                                backgroundColor: '#10b98120',
-                                color: '#10b981',
-                                borderRadius: '9999px',
-                                fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                                fontWeight: '600',
-                                whiteSpace: 'nowrap'
-                              }}>
-                                <CheckCircle size={12} />
-                                Verified
-                              </span>
-                            )}
-                          </div>
-                          
-                          {/* Rating and Date */}
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            gap: '0.5rem', 
-                            flexWrap: 'wrap'
-                          }}>
-                            <div style={{ display: 'flex', gap: '0.125rem' }}>
-                              {[...Array(5)].map((_, i) => (
-                                <Star
-                                  key={i}
-                                  style={{
-                                    height: 'clamp(0.875rem, 3vw, 1rem)',
-                                    width: 'clamp(0.875rem, 3vw, 1rem)',
-                                    fill: i < review.rating ? 'var(--accent-color)' : 'transparent',
-                                    color: i < review.rating ? 'var(--accent-color)' : 'var(--text-color)',
-                                    opacity: i < review.rating ? 1 : 0.3
-                                  }}
-                                />
-                              ))}
-                            </div>
-                            <span style={{ 
-                              fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)', 
-                              opacity: 0.7
-                            }}>{review.timeAgo}</span>
-                          </div>
-                        </div>
-                      </div>
-                      
-                      {/* Action Buttons */}
-                      <div style={{ 
-                        display: 'flex', 
-                        gap: '0.5rem', 
-                        flexWrap: 'wrap'
-                      }}>
-                        {!review.read && (
-                          <button
-                            onClick={() => handleMarkAsRead(review.id)}
-                            style={{
-                              padding: '0.5rem 0.875rem',
-                              backgroundColor: 'transparent',
-                              border: '1px solid var(--border-color)',
-                              borderRadius: '0.5rem',
-                              color: 'var(--text-color)',
-                              fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                              cursor: 'pointer',
-                              transition: 'all 0.2s',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            Mark as Read
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleReportReview(review.id)}
-                          style={{
-                            padding: '0.5rem',
-                            backgroundColor: 'transparent',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: '0.5rem',
-                            color: '#ef4444',
-                            cursor: 'pointer',
-                            transition: 'all 0.2s'
-                          }}
-                          title="Report review"
-                        >
-                          <AlertCircle size={16} />
-                        </button>
-                      </div>
-                    </div>
-                    
-                    {/* Service Info and Sentiment */}
-                    <div style={{ 
-                      display: 'flex', 
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      gap: '0.75rem'
-                    }}>
-                      <span style={{ 
-                        fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)', 
-                        opacity: 0.7,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.25rem'
-                      }}>
-                        Service: {review.service}
-                      </span>
-                      <span style={{ 
-                        fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)', 
-                        opacity: 0.7,
-                        fontFamily: 'monospace'
-                      }}>
-                        {review.bookingId}
-                      </span>
-                      <span style={{ 
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.25rem',
-                        padding: '0.125rem 0.5rem',
-                        backgroundColor: `${getSentimentColor(review.sentiment)}20`,
-                        color: getSentimentColor(review.sentiment),
-                        borderRadius: '9999px',
-                        fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                        fontWeight: '600',
-                        whiteSpace: 'nowrap'
-                      }}>
-                        {getSentimentIcon(review.sentiment)}
-                        {review.sentiment.charAt(0).toUpperCase() + review.sentiment.slice(1)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Review Text */}
-                  <p style={{ 
-                    opacity: 0.8, 
-                    fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                    lineHeight: '1.6',
-                    margin: 0
-                  }}>{review.text}</p>
-
-                  {/* Actions */}
-                  <div style={{ 
-                    display: 'flex', 
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '1rem',
-                    width: '100%'
-                  }}>
-                    <div style={{ 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      gap: '1rem',
-                      flexWrap: 'wrap'
-                    }}>
-                      <button style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                        opacity: 0.7,
-                        background: 'none',
-                        border: 'none',
-                        cursor: 'pointer',
-                        color: 'var(--text-color)',
-                        padding: '0.5rem 0.875rem',
-                        backgroundColor: 'var(--background)',
-                        borderRadius: '0.5rem',
-                        transition: 'all 0.2s'
-                      }}>
-                        <ThumbsUp style={{ 
-                          height: 'clamp(0.875rem, 3vw, 1rem)', 
-                          width: 'clamp(0.875rem, 3vw, 1rem)' 
-                        }} />
-                        <span>Helpful ({review.helpful})</span>
-                      </button>
-
-                      {!review.replied ? (
-                        <button
-                          onClick={() => setReplyingTo(review.id)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            padding: '0.5rem 1rem',
-                            backgroundColor: 'var(--accent-color)',
-                            border: 'none',
-                            borderRadius: '0.5rem',
-                            cursor: 'pointer',
-                            fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                            color: 'white',
-                            fontWeight: '600',
-                            transition: 'all 0.2s'
-                          }}
-                        >
-                          <MessageSquare style={{ 
-                            height: 'clamp(0.875rem, 3vw, 1rem)', 
-                            width: 'clamp(0.875rem, 3vw, 1rem)' 
-                          }} />
-                          Reply
-                        </button>
-                      ) : (
-                        <span style={{
-                          fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                          color: '#10b981',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          padding: '0.5rem 0.875rem',
-                          backgroundColor: '#10b98120',
-                          borderRadius: '0.5rem'
-                        }}>
-                          <CheckCircle size={16} />
-                          Replied
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Existing Reply */}
-                  {review.replied && review.reply && (
-                    <div style={{
-                      marginTop: '1rem',
-                      padding: '1rem',
-                      backgroundColor: 'var(--background)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.75rem',
-                      borderLeft: '3px solid var(--accent-color)',
-                      width: '100%',
-                      boxSizing: 'border-box'
-                    }}>
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.75rem',
-                        marginBottom: '0.75rem'
-                      }}>
-                        <div style={{
-                          width: '32px',
-                          height: '32px',
-                          borderRadius: '50%',
-                          backgroundColor: 'var(--accent-color)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: 'white',
-                          fontWeight: 'bold',
-                          fontSize: '0.875rem'
-                        }}>
-                          QF
-                        </div>
-                        <div>
-                          <p style={{
-                            fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                            fontWeight: '600',
-                            margin: 0
-                          }}>QuickFix Plumbing</p>
-                          <span style={{
-                            fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                            opacity: 0.7
-                          }}>Business Owner • {review.reply.timeAgo}</span>
-                        </div>
-                      </div>
-                      <p style={{
-                        fontSize: 'clamp(0.75rem, 2.5vw, 0.875rem)',
-                        opacity: 0.8,
-                        margin: 0,
-                        lineHeight: '1.5'
-                      }}>{review.reply.text}</p>
-                    </div>
-                  )}
-
-                  {/* Reply Form */}
-                  {replyingTo === review.id && (
-                    <div style={{ 
-                      marginTop: '1rem',
-                      padding: '1rem',
-                      backgroundColor: 'var(--background)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '0.75rem',
-                      width: '100%',
-                      boxSizing: 'border-box'
-                    }}>
-                      <h4 style={{
-                        fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                        fontWeight: '600',
-                        margin: '0 0 0.75rem 0'
-                      }}>Write a Reply</h4>
-                      <textarea
-                        placeholder="Write your professional response to this review..."
-                        value={replyText}
-                        onChange={(e) => setReplyText(e.target.value)}
-                        rows={4}
-                        style={{
-                          width: '100%',
-                          padding: '0.75rem',
-                          border: '1px solid var(--border-color)',
-                          borderRadius: '0.5rem',
-                          backgroundColor: 'var(--card-bg)',
-                          color: 'var(--text-color)',
-                          resize: 'vertical',
-                          fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                          marginBottom: '0.75rem',
-                          outline: 'none',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                      <div style={{ 
-                        display: 'flex', 
-                        gap: '0.75rem', 
-                        justifyContent: 'flex-end',
-                        flexWrap: 'wrap',
-                        width: '100%'
-                      }}>
-                        <button 
-                          onClick={() => handleReply(review.id)}
-                          style={{
-                            padding: '0.75rem 1.25rem',
-                            backgroundColor: 'var(--accent-color)',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '0.5rem',
-                            cursor: 'pointer',
-                            fontWeight: '600',
-                            fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                            transition: 'all 0.2s',
-                            flex: '1 1 auto',
-                            minWidth: '120px'
-                          }}
-                        >
-                          Post Reply
-                        </button>
-                        <button
-                          onClick={() => {
-                            setReplyingTo(null);
-                            setReplyText('');
-                          }}
-                          style={{
-                            padding: '0.75rem 1.25rem',
-                            backgroundColor: 'transparent',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: '0.5rem',
-                            cursor: 'pointer',
-                            color: 'var(--text-color)',
-                            fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                            transition: 'all 0.2s',
-                            flex: '1 1 auto',
-                            minWidth: '120px'
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-
-          {/* Load More Button */}
-          {filteredReviews.length > 0 && (
-            <div style={{ textAlign: 'center', padding: '1rem', width: '100%' }}>
-              <button style={{
-                padding: '0.75rem 2rem',
-                backgroundColor: 'transparent',
-                border: '1px solid var(--border-color)',
-                borderRadius: '0.75rem',
-                cursor: 'pointer',
-                color: 'var(--text-color)',
-                fontSize: 'clamp(0.875rem, 3vw, 1rem)',
-                fontWeight: '600',
-                transition: 'all 0.2s',
-                width: '100%',
-                maxWidth: '300px'
-              }}>
-                Load More Reviews
-              </button>
+            <div className="mt-3">
+              <Button size="sm" variant="secondary" iconLeft={<MessageSquare size={15} aria-hidden="true" />} onClick={() => onReply(review)}>
+                Reply
+              </Button>
             </div>
           )}
         </div>
       </div>
+    </li>
+  );
+});
 
-      {/* Responsive CSS */}
-      <style jsx="true">{`
-        @media (max-width: 768px) {
-          div[style*="padding: 1rem"] {
-            padding: 0.75rem !important;
-          }
-          
-          div[style*="padding: 1.25rem"] {
-            padding: 1rem !important;
-          }
-          
-          div[style*="gap: 1.5rem"] {
-            gap: 1rem !important;
-          }
-          
-          div[style*="borderRadius: 1rem"] {
-            border-radius: 0.75rem !important;
-          }
-          
-          /* Stack customer info and actions on mobile */
-          div[style*="justifyContent: space-between"] {
-            flex-direction: column !important;
-            align-items: flex-start !important;
-            gap: 0.75rem !important;
-          }
+function ListSkeleton() {
+  return (
+    <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading reviews">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex gap-3">
+          <Skeleton circle className="size-10 shrink-0" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-3.5 w-24" />
+            <Skeleton lines={2} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const Reviews = () => {
+  const { markCategoryAsRead } = useSocket();
+
+  const [reviews, setReviews] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [pagination, setPagination] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [sort, setSort] = useState('newest');
+  const [page, setPage] = useState(1);
+
+  const [view, setView] = useState('all'); // all | needs-reply
+  const [ratingFilter, setRatingFilter] = useState(0); // 0 = any
+  const [search, setSearch] = useState('');
+  const query = useDebounced(search, 300);
+
+  const [replyTarget, setReplyTarget] = useState(null);
+  const [replyText, setReplyText] = useState('');
+  const [posting, setPosting] = useState(false);
+
+  useEffect(() => {
+    markCategoryAsRead('review');
+  }, [markCategoryAsRead]);
+
+  const fetchReviews = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(false);
+      const response = await reviewsProviderAPI.mine({
+        page,
+        limit: 10,
+        sort,
+        rating: ratingFilter || undefined,
+        needsReply: view === 'needs-reply' ? 'true' : undefined,
+      });
+      if (response.success) {
+        setReviews(response.data.reviews || []);
+        setPagination(response.data.pagination);
+        if (response.data.summary) setSummary(response.data.summary);
+      } else {
+        setError(true);
+      }
+    } catch (err) {
+      console.error('Error fetching reviews:', err);
+      toast.error('Failed to load reviews');
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [page, sort, ratingFilter, view]);
+
+  useEffect(() => {
+    fetchReviews();
+  }, [fetchReviews]);
+
+  const stats = useMemo(() => {
+    const total = summary?.total || 0;
+    const breakdown = [5, 4, 3, 2, 1].map((stars) => {
+      const count = summary?.distribution?.[stars] || 0;
+      return { stars, count, percentage: total > 0 ? Math.round((count / total) * 100) : 0 };
+    });
+    return { average: Number(summary?.average) || 0, total, breakdown, responseRate: summary?.responseRate ?? 0, needsReply: summary?.needsReplyCount ?? 0 };
+  }, [summary]);
+
+  // the API has no text search: this only narrows the page already loaded
+  const filtered = useMemo(() => {
+    if (!query) return reviews;
+    const q = query.toLowerCase();
+    return reviews.filter((r) => r.seekerId?.name?.toLowerCase().includes(q) || r.reviewText?.toLowerCase().includes(q));
+  }, [reviews, query]);
+
+  const openReply = useCallback((review) => {
+    setReplyTarget(review);
+    setReplyText('');
+  }, []);
+
+  const closeReply = useCallback(() => {
+    if (!posting) setReplyTarget(null);
+  }, [posting]);
+
+  const submitReply = async () => {
+    if (!replyText.trim()) {
+      toast.error('Please write a reply before posting.');
+      return;
+    }
+    try {
+      setPosting(true);
+      const response = await reviewsProviderAPI.reply(replyTarget._id, replyText.trim());
+      if (response.success) {
+        toast.success('Reply posted successfully!');
+        setReplyTarget(null);
+        setReplyText('');
+        fetchReviews();
+      }
+    } catch (err) {
+      console.error('Error replying to review:', err);
+      toast.error(err.response?.data?.message || 'Failed to post reply');
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const tabs = [
+    { id: 'all', label: 'All reviews', count: summary?.total },
+    { id: 'needs-reply', label: 'Needs reply', count: summary?.needsReplyCount },
+  ];
+  const hasFilters = view !== 'all' || ratingFilter || query;
+
+  return (
+    <div>
+      <PageHeader
+        title="Reviews & ratings"
+        description="See what customers say and reply to build trust."
+        actions={
+          <Button variant="secondary" size="sm" onClick={fetchReviews} disabled={loading}
+            iconLeft={<RefreshCw size={16} aria-hidden="true" className={loading ? 'animate-spin' : ''} />}>
+            Refresh
+          </Button>
         }
-        
-        @media (max-width: 480px) {
-          div[style*="padding: 1rem"] {
-            padding: 0.5rem !important;
-          }
-          
-          div[style*="gridTemplateColumns"] {
-            grid-template-columns: 1fr !important;
-          }
-          
-          button[style*="minWidth: 120px"] {
-            min-width: 100% !important;
-          }
-          
-          /* Make action buttons full width on very small screens */
-          div[style*="justifyContent: space-between"] > div:last-child {
-            width: 100%;
-          }
-          
-          div[style*="justifyContent: space-between"] > div:last-child button {
-            flex: 1;
-          }
+      />
+
+      <Card className="mb-6">
+        <div className="grid gap-6 md:grid-cols-[minmax(0,13rem)_1fr] md:gap-10">
+          <div className="flex items-center gap-4 md:flex-col md:items-start md:gap-2">
+            <p className="tnum font-display text-5xl font-semibold leading-none text-ink">
+              {stats.total ? stats.average.toFixed(1) : '0.0'}
+            </p>
+            <div>
+              <Stars value={stats.average} size={18} />
+              <p className="mt-1 text-sm text-ink-2 tnum">{stats.total} {stats.total === 1 ? 'review' : 'reviews'}</p>
+              <p className="mt-0.5 text-sm text-ink-2 tnum">{stats.responseRate}% replied</p>
+            </div>
+          </div>
+          <div role="group" aria-label="Filter by rating" className="flex flex-col gap-1">
+            {stats.breakdown.map((b) => {
+              const active = ratingFilter === b.stars;
+              return (
+                <button
+                  key={b.stars}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={`${b.stars} stars, ${b.count} reviews, ${b.percentage} percent`}
+                  onClick={() => { setRatingFilter(active ? 0 : b.stars); setPage(1); }}
+                  className={cx(
+                    'flex items-center gap-3 rounded-control px-2 py-1.5 text-left cursor-pointer transition-colors hover:bg-surface-2',
+                    active && 'bg-brand-soft hover:bg-brand-soft'
+                  )}
+                >
+                  <span className="flex w-8 shrink-0 items-center gap-1 text-sm font-medium text-ink tnum">
+                    {b.stars}<Star size={13} aria-hidden="true" className="fill-sun text-sun" />
+                  </span>
+                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+                    <span className={cx('block h-full rounded-full transition-[width] duration-500', barTone(b.stars))} style={{ width: `${b.percentage}%` }} />
+                  </span>
+                  <span className="w-14 shrink-0 text-right text-sm text-ink-2 tnum">{b.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Card>
+
+      <Card padding="none">
+        <div className="flex flex-col gap-4 p-4 sm:p-5 pb-0 sm:pb-0">
+          <Tabs tabs={tabs} value={view} onChange={(id) => { setView(id); setPage(1); }} aria-label="Review views" />
+          <div className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-center">
+            <Input
+              type="search"
+              aria-label="Search reviews"
+              placeholder="Search this page by customer or text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              iconLeft={<Search size={18} aria-hidden="true" />}
+              wrapperClassName="flex-1"
+            />
+            {ratingFilter ? (
+              <Button variant="soft" size="sm" onClick={() => { setRatingFilter(0); setPage(1); }}
+                iconLeft={<Star size={14} aria-hidden="true" className="fill-current" />}>
+                {ratingFilter} stars only. Clear
+              </Button>
+            ) : (
+              <p className="text-sm text-ink-3">Tip: select a rating bar to filter.</p>
+            )}
+            <Select aria-label="Sort reviews" value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }} wrapperClassName="sm:w-44" className="h-9! text-sm">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="rating-high">Highest rated</option>
+              <option value="rating-low">Lowest rated</option>
+            </Select>
+          </div>
+        </div>
+
+        <div className="border-t border-line p-4 sm:p-5">
+          {loading ? (
+            <ListSkeleton />
+          ) : error ? (
+            <EmptyState
+              icon={AlertCircle}
+              title="Could not load reviews"
+              description="Check your connection and try again."
+              action={<Button onClick={fetchReviews} iconLeft={<RefreshCw size={16} aria-hidden="true" />}>Retry</Button>}
+              className="border-0 py-10"
+            />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={hasFilters ? Search : MessageSquare}
+              title={hasFilters ? 'No reviews match' : 'No reviews yet'}
+              description={hasFilters ? 'Try a different filter or search term.' : 'Reviews appear here after customers rate completed jobs.'}
+              action={hasFilters ? (
+                <Button variant="secondary" onClick={() => { setView('all'); setRatingFilter(0); setSearch(''); setPage(1); }}>Clear filters</Button>
+              ) : null}
+              className="border-0 py-10"
+            />
+          ) : (
+            <ul className="divide-y divide-line">
+              {filtered.map((r) => <ReviewItem key={r._id} review={r} onReply={openReply} />)}
+            </ul>
+          )}
+
+          {!loading && !error && pagination && pagination.totalPages > 1 && (
+            <nav aria-label="Reviews pages" className="mt-6 flex items-center justify-center gap-3">
+              <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}
+                iconLeft={<ChevronLeft size={16} aria-hidden="true" />}>Previous</Button>
+              <span className="text-sm text-ink-2 tnum" aria-live="polite">Page {page} of {pagination.totalPages}</span>
+              <Button variant="secondary" size="sm" disabled={page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}
+                iconRight={<ChevronRight size={16} aria-hidden="true" />}>Next</Button>
+            </nav>
+          )}
+        </div>
+      </Card>
+
+      <Modal
+        open={Boolean(replyTarget)}
+        onClose={closeReply}
+        title="Reply to review"
+        description={replyTarget ? `${replyTarget.seekerId?.name || 'Customer'} rated you ${replyTarget.rating} out of 5.` : undefined}
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeReply} disabled={posting}>Cancel</Button>
+            <Button onClick={submitReply} loading={posting} iconLeft={<CheckCircle2 size={16} aria-hidden="true" />}>Post reply</Button>
+          </>
         }
-        
-        /* Hide scrollbar for tabs */
-        div[style*="overflowX: auto"]::-webkit-scrollbar {
-          display: none;
-        }
-        
-        /* Better touch targets */
-        button {
-          min-height: 44px;
-        }
-        
-        /* Prevent zoom on iOS */
-        input, textarea {
-          font-size: 16px;
-        }
-        
-        /* Prevent horizontal overflow */
-        * {
-          max-width: 100%;
-          overflow-wrap: break-word;
-        }
-        
-        /* Smooth transitions */
-        * {
-          transition: all 0.2s ease;
-        }
-      `}</style>
+      >
+        {replyTarget?.reviewText && (
+          <blockquote className="mb-4 rounded-control bg-surface-2 p-3 text-sm text-ink-2 break-words">{replyTarget.reviewText}</blockquote>
+        )}
+        <Textarea
+          label="Your reply"
+          placeholder="Thank the customer and address any concerns professionally."
+          value={replyText}
+          onChange={(e) => setReplyText(e.target.value)}
+          rows={4}
+        />
+      </Modal>
     </div>
   );
 };

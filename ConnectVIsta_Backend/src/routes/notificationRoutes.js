@@ -2,11 +2,14 @@ const express = require('express');
 const {
   getNotifications,
   getUnreadCount,
+  getCategoryCounts,
+  markByCategoryAsRead,
   markAsRead,
   markAllAsRead,
   deleteNotification
 } = require('../controllers/notificationController');
 const auth = require('../middleware/auth');
+const { validateParams } = require('../middleware/validate');
 
 const router = express.Router();
 
@@ -29,6 +32,20 @@ router.get('/', auth(), getNotifications);
 router.get('/unread-count', auth(), getUnreadCount);
 
 /**
+ * @route   GET /api/notifications/category-counts
+ * @desc    Get category-specific unread counts
+ * @access  Private
+ */
+router.get('/category-counts', auth(), getCategoryCounts);
+
+/**
+ * @route   PATCH /api/notifications/read-category/:category
+ * @desc    Mark all notifications in a category as read
+ * @access  Private
+ */
+router.patch('/read-category/:category', auth(), markByCategoryAsRead);
+
+/**
  * @route   PATCH /api/notifications/read-all
  * @desc    Mark all notifications as read
  * @access  Private
@@ -40,13 +57,13 @@ router.patch('/read-all', auth(), markAllAsRead);
  * @desc    Mark a single notification as read
  * @access  Private
  */
-router.patch('/:id/read', auth(), markAsRead);
+router.patch('/:id/read', validateParams(['id']), auth(), markAsRead);
 
 /**
  * @route   DELETE /api/notifications/:id
  * @desc    Delete a notification
  * @access  Private
  */
-router.delete('/:id', auth(), deleteNotification);
+router.delete('/:id', validateParams(['id']), auth(), deleteNotification);
 
 module.exports = router;

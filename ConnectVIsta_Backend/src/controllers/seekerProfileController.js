@@ -1,10 +1,11 @@
+const logger = require('../utils/logger');
 const ServiceSeeker = require('../models/ServiceSeeker');
 const User = require('../models/User');
 
 // Get seeker profile
 const getSeekerProfile = async (req, res) => {
   try {
-    const seeker = await ServiceSeeker.findOne({ user: req.user.id });
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id });
     
     if (!seeker) {
       return res.status(404).json({
@@ -18,7 +19,7 @@ const getSeekerProfile = async (req, res) => {
       data: { seeker }
     });
   } catch (error) {
-    console.error('Get seeker profile error:', error);
+    logger.error('Get seeker profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch seeker profile'
@@ -41,12 +42,12 @@ const updateSeekerProfile = async (req, res) => {
     } = req.body;
 
     // Check if seeker exists or create new one
-    let seeker = await ServiceSeeker.findOne({ user: req.user.id });
+    let seeker = await ServiceSeeker.findOne({ userId: req.user.id });
     
     if (!seeker) {
       // Create new seeker profile WITHOUT coordinates
       seeker = new ServiceSeeker({
-        user: req.user.id,
+        userId: req.user.id,
         name: name || req.user.name || 'User',
         gender: gender || 'other',
         address: {
@@ -89,11 +90,10 @@ const updateSeekerProfile = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update seeker profile error:', error);
+    logger.error('Update seeker profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update seeker profile',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
@@ -110,7 +110,7 @@ const updateLocation = async (req, res) => {
       });
     }
 
-    const seeker = await ServiceSeeker.findOne({ user: req.user.id });
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id });
     
     if (!seeker) {
       return res.status(404).json({
@@ -136,7 +136,7 @@ const updateLocation = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update location error:', error);
+    logger.error('Update location error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update location'
@@ -147,7 +147,7 @@ const updateLocation = async (req, res) => {
 // In seekerProfileController.js - add this function
 const clearLocation = async (req, res) => {
   try {
-    const seeker = await ServiceSeeker.findOne({ user: req.user.id });
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id });
     
     if (!seeker) {
       return res.status(404).json({
@@ -167,7 +167,7 @@ const clearLocation = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Clear location error:', error);
+    logger.error('Clear location error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to clear location'

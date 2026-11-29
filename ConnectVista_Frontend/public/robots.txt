@@ -1,0 +1,31 @@
+# ConnectVista robots.txt
+# Replace the domain in the Sitemap line once you attach a custom domain.
+User-agent: *
+Allow: /
+Disallow: /user/
+Disallow: /service-provider/
+Disallow: /admin/
+Disallow: /api/
+Disallow: /payment
+Disallow: /error/
+Disallow: /reset-password/
+
+# AI / LLM crawlers: public marketing + legal pages only
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-User
+User-agent: Claude-SearchBot
+User-agent: PerplexityBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /user/
+Disallow: /service-provider/
+Disallow: /admin/
+Disallow: /api/
+Disallow: /payment
+Disallow: /reset-password/
+
+Sitemap: https://connectvista.vercel.app/sitemap.xml

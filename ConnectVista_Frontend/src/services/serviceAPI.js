@@ -1,4 +1,4 @@
-import api from './api';
+import api, { cachedGet } from './api';
 
 // Get user's current location
 export const getCurrentLocation = () => {
@@ -64,49 +64,46 @@ const throttleRequest = async () => {
 export const serviceAPI = {
   // Get categories from JSON catalog with provider counts
   getCategories: async (options = {}) => {
-    await throttleRequest();
     const { includeCounts = true, lat, lng, radius = 15 } = options;
-    const params = new URLSearchParams();
-    
-    if (includeCounts) params.append('includeCounts', 'true');
-    if (lat) params.append('lat', lat);
-    if (lng) params.append('lng', lng);
-    if (radius) params.append('radius', radius);
-
-    const response = await api.get(`/api/service-catalog/categories?${params}`);
-    return response.data;
+    const params = {};
+    if (includeCounts) params.includeCounts = 'true';
+    if (lat) params.lat = lat;
+    if (lng) params.lng = lng;
+    if (radius) params.radius = radius;
+    // Public catalog data: cached + de-duplicated for 5 minutes
+    return cachedGet('/service-catalog/categories', { params });
   },
 
   // Get sub-services for a category from JSON catalog
   getSubServices: async (categoryId) => {
     await throttleRequest();
-    const response = await api.get(`/api/service-catalog/categories/${categoryId}/sub-services`);
+    const response = await api.get(`/service-catalog/categories/${categoryId}/sub-services`);
     return response.data;
   },
 
   // Provider service management
   getProviderService: async () => {
     await throttleRequest();
-    const response = await api.get('/api/service-catalog/provider/service');
+    const response = await api.get('/service-catalog/provider/service');
     return response.data;
   },
 
   saveProviderService: async (serviceData) => {
     await throttleRequest();
-    const response = await api.post('/api/service-catalog/provider/service', serviceData);
+    const response = await api.post('/service-catalog/provider/service', serviceData);
     return response.data;
   },
 
   deleteProviderService: async () => {
     await throttleRequest();
-    const response = await api.delete('/api/service-catalog/provider/service');
+    const response = await api.delete('/service-catalog/provider/service');
     return response.data;
   },
 
   // Get all services (from Service collection)
   getServices: async () => {
     await throttleRequest();
-    const response = await api.get('/api/services');
+    const response = await api.get('/services');
     return response.data;
   },
 
@@ -124,7 +121,7 @@ export const serviceAPI = {
     if (lng) params.append('lng', lng);
     if (radius) params.append('radius', radius);
 
-    const response = await api.get(`/api/services/categories/${categoryId}/providers?${params}`);
+    const response = await api.get(`/seeker/services/${categoryId}/providers?${params}`);
     return response.data;
   },
 
@@ -141,21 +138,21 @@ export const serviceAPI = {
     if (lng) params.append('lng', lng);
     if (radius) params.append('radius', radius);
 
-    const response = await api.get(`/api/services/${serviceId}/providers?${params}`);
+    const response = await api.get(`/seeker/services/${serviceId}/providers?${params}`);
     return response.data;
   },
 
   // Get provider profile details
   getProviderProfile: async (providerId) => {
     await throttleRequest();
-    const response = await api.get(`/api/services/provider/${providerId}`);
+    const response = await api.get(`/seeker/providers/${providerId}`);
     return response.data;
   },
 
   // Add provider service (may create custom request for "Other" category)
   addProviderService: async (serviceData) => {
     await throttleRequest();
-    const response = await api.post('/api/services/provider', serviceData);
+    const response = await api.post('/services/provider', serviceData);
     return response.data;
   },
 
@@ -166,10 +163,23 @@ export const serviceAPI = {
   /**
    * Get all service categories with aggregated price ranges
    * Returns services with min/max prices from all providers
+   * @param {object} options - Query options
+   * @param {number} options.lat - User latitude (optional, for location-based counts)
+   * @param {number} options.lng - User longitude (optional, for location-based counts)
+   * @param {number} options.radius - Search radius in km (optional, default: 15)
    */
-  getSeekerServices: async () => {
+  getSeekerServices: async (options = {}) => {
     await throttleRequest();
-    const response = await api.get('/api/seeker/services');
+    const { lat, lng, radius = 15 } = options;
+    const params = new URLSearchParams();
+    
+    if (lat) params.append('lat', lat);
+    if (lng) params.append('lng', lng);
+    if (radius) params.append('radius', radius);
+    
+    const queryString = params.toString();
+    const url = queryString ? `/seeker/services?${queryString}` : '/seeker/services';
+    const response = await api.get(url);
     return response.data;
   },
 
@@ -186,7 +196,7 @@ export const serviceAPI = {
    */
   getNearbyProviders: async (categoryId, options = {}) => {
     await throttleRequest();
-    const { lat, lng, radius = 15, sortBy = 'distance', page = 1, limit = 20 } = options;
+    const { lat, lng, radius = 15, sortBy = 'distance', page = 1, limit = 20, minRating, minPrice, maxPrice, verified, available } = options;
 
     const params = new URLSearchParams();
     if (lat) params.append('lat', lat);
@@ -195,8 +205,13 @@ export const serviceAPI = {
     if (sortBy) params.append('sortBy', sortBy);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
+    if (minRating) params.append('minRating', minRating);
+    if (minPrice) params.append('minPrice', minPrice);
+    if (maxPrice) params.append('maxPrice', maxPrice);
+    if (verified) params.append('verified', 'true');
+    if (available) params.append('available', 'today');
 
-    const response = await api.get(`/api/seeker/services/${categoryId}/providers?${params}`);
+    const response = await api.get(`/seeker/services/${categoryId}/providers?${params}`);
     return response.data;
   },
 
@@ -206,7 +221,7 @@ export const serviceAPI = {
    */
   getProviderFullDetails: async (providerId) => {
     await throttleRequest();
-    const response = await api.get(`/api/seeker/providers/${providerId}`);
+    const response = await api.get(`/seeker/providers/${providerId}`);
     return response.data;
   },
 
@@ -228,7 +243,7 @@ export const serviceAPI = {
    */
   createBooking: async (bookingData) => {
     await throttleRequest();
-    const response = await api.post('/api/bookings', bookingData);
+    const response = await api.post('/bookings', bookingData);
     return response.data;
   },
 
@@ -241,13 +256,16 @@ export const serviceAPI = {
    */
   getSeekerBookings: async (options = {}) => {
     await throttleRequest();
-    const { status, page = 1, limit = 10 } = options;
+    const { status, page = 1, limit = 10, search, from, to } = options;
     const params = new URLSearchParams();
     if (status && status !== 'all') params.append('status', status);
+    if (search) params.append('search', search);
+    if (from) params.append('from', from);
+    if (to) params.append('to', to);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
 
-    const response = await api.get(`/api/bookings/seeker?${params}`);
+    const response = await api.get(`/bookings/seeker?${params}`);
     return response.data;
   },
 
@@ -260,13 +278,16 @@ export const serviceAPI = {
    */
   getProviderBookings: async (options = {}) => {
     await throttleRequest();
-    const { status, page = 1, limit = 10 } = options;
+    const { status, page = 1, limit = 10, search, from, to } = options;
     const params = new URLSearchParams();
     if (status && status !== 'all') params.append('status', status);
+    if (search) params.append('search', search);
+    if (from) params.append('from', from);
+    if (to) params.append('to', to);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
 
-    const response = await api.get(`/api/bookings/provider?${params}`);
+    const response = await api.get(`/bookings/provider?${params}`);
     return response.data;
   },
 
@@ -276,7 +297,7 @@ export const serviceAPI = {
    */
   getBookingById: async (bookingId) => {
     await throttleRequest();
-    const response = await api.get(`/api/bookings/${bookingId}`);
+    const response = await api.get(`/bookings/${bookingId}`);
     return response.data;
   },
 
@@ -286,7 +307,7 @@ export const serviceAPI = {
    */
   acceptBooking: async (bookingId) => {
     await throttleRequest();
-    const response = await api.patch(`/api/bookings/${bookingId}/accept`);
+    const response = await api.patch(`/bookings/${bookingId}/accept`);
     return response.data;
   },
 
@@ -297,7 +318,19 @@ export const serviceAPI = {
    */
   rejectBooking: async (bookingId, reason = '') => {
     await throttleRequest();
-    const response = await api.patch(`/api/bookings/${bookingId}/reject`, { reason });
+    const response = await api.patch(`/bookings/${bookingId}/reject`, { reason });
+    return response.data;
+  },
+
+  /**
+   * Propose a new date/time. Pending booking: applied immediately (rescheduleApplied: true).
+   * Accepted booking: stored as a request awaiting provider response (rescheduleApplied: false).
+   */
+  rescheduleBooking: async (bookingId, { bookingDate, bookingTime, reason }) => {
+    await throttleRequest();
+    const body = { bookingDate, bookingTime };
+    if (reason) body.reason = reason;
+    const response = await api.patch(`/bookings/${bookingId}/reschedule`, body);
     return response.data;
   },
 
@@ -308,7 +341,7 @@ export const serviceAPI = {
    */
   cancelBooking: async (bookingId, reason = '') => {
     await throttleRequest();
-    const response = await api.patch(`/api/bookings/${bookingId}/cancel`, { reason });
+    const response = await api.patch(`/bookings/${bookingId}/cancel`, { reason });
     return response.data;
   },
 
@@ -333,7 +366,7 @@ export const serviceAPI = {
     if (category && category !== 'all') params.append('category', category);
     if (isRead !== undefined) params.append('isRead', isRead);
 
-    const response = await api.get(`/api/notifications?${params}`);
+    const response = await api.get(`/notifications?${params}`);
     return response.data;
   },
 
@@ -342,7 +375,7 @@ export const serviceAPI = {
    */
   getUnreadCount: async () => {
     await throttleRequest();
-    const response = await api.get('/api/notifications/unread-count');
+    const response = await api.get('/notifications/unread-count');
     return response.data;
   },
 
@@ -352,7 +385,7 @@ export const serviceAPI = {
    */
   markNotificationAsRead: async (notificationId) => {
     await throttleRequest();
-    const response = await api.patch(`/api/notifications/${notificationId}/read`);
+    const response = await api.patch(`/notifications/${notificationId}/read`);
     return response.data;
   },
 
@@ -361,7 +394,7 @@ export const serviceAPI = {
    */
   markAllNotificationsAsRead: async () => {
     await throttleRequest();
-    const response = await api.patch('/api/notifications/read-all');
+    const response = await api.patch('/notifications/read-all');
     return response.data;
   },
 
@@ -371,7 +404,7 @@ export const serviceAPI = {
    */
   deleteNotification: async (notificationId) => {
     await throttleRequest();
-    const response = await api.delete(`/api/notifications/${notificationId}`);
+    const response = await api.delete(`/notifications/${notificationId}`);
     return response.data;
   },
 
@@ -384,7 +417,7 @@ export const serviceAPI = {
    */
   getSeekerProfile: async () => {
     await throttleRequest();
-    const response = await api.get('/api/seeker/profile');
+    const response = await api.get('/seeker/profile');
     return response.data;
   },
 
@@ -394,7 +427,153 @@ export const serviceAPI = {
    */
   updateSeekerProfile: async (profileData) => {
     await throttleRequest();
-    const response = await api.put('/api/seeker/profile', profileData);
+    const response = await api.put('/seeker/profile', profileData);
+    return response.data;
+  },
+
+  // ==========================================
+  // REVIEW APIs
+  // ==========================================
+
+  /**
+   * Submit a review for a booking
+   * @param {object} reviewData - { bookingId, rating, reviewText }
+   */
+  submitReview: async (reviewData) => {
+    await throttleRequest();
+    const response = await api.post('/reviews', reviewData);
+    return response.data;
+  },
+
+  /**
+   * Get reviews for a provider
+   * @param {string} providerId - Provider ObjectId
+   * @param {object} options - { page, limit }
+   */
+  getProviderReviews: async (providerId, options = {}) => {
+    await throttleRequest();
+    const { page = 1, limit = 10 } = options;
+    const params = new URLSearchParams();
+    if (page) params.append('page', page);
+    if (limit) params.append('limit', limit);
+    const response = await api.get(`/reviews/provider/${providerId}?${params}`);
+    return response.data;
+  },
+
+  /**
+   * Get review for a specific booking
+   * @param {string} bookingId - Booking ObjectId
+   */
+  getReviewByBooking: async (bookingId) => {
+    await throttleRequest();
+    const response = await api.get(`/reviews/booking/${bookingId}`);
+    return response.data;
+  },
+
+  /**
+   * Reply to a review (provider only)
+   * @param {string} reviewId - Review ObjectId
+   * @param {string} replyText - Reply text
+   */
+  replyToReview: async (reviewId, replyText) => {
+    await throttleRequest();
+    const response = await api.patch(`/reviews/${reviewId}/reply`, { replyText });
+    return response.data;
+  },
+
+  /**
+   * Set a reminder to review later
+   * @param {string} bookingId - Booking ObjectId
+   */
+  setReviewReminder: async (bookingId) => {
+    await throttleRequest();
+    const response = await api.patch(`/reviews/reminder/${bookingId}`);
+    return response.data;
+  },
+
+  /**
+   * Mark a booking as completed (provider only)
+   * @param {string} bookingId - Booking ObjectId
+   * @param {string} providerNotes - Completion notes
+   */
+  completeBooking: async (bookingId, providerNotes = '') => {
+    await throttleRequest();
+    const response = await api.patch(`/bookings/${bookingId}/complete`, { providerNotes });
+    return response.data;
+  },
+
+  // ==========================================
+  // DASHBOARD APIs
+  // ==========================================
+
+  /**
+   * Get provider dashboard stats
+   */
+  getProviderDashboardStats: async () => {
+    await throttleRequest();
+    const response = await api.get('/profile/dashboard/stats');
+    return response.data;
+  },
+
+  /**
+   * Get provider recent services
+   */
+  getRecentServices: async () => {
+    await throttleRequest();
+    const response = await api.get('/profile/dashboard/recent-services');
+    return response.data;
+  },
+
+  // ==========================================
+  // FAVORITES APIs
+  // ==========================================
+
+  /**
+   * Get all favorite providers for logged-in seeker
+   */
+  getFavoriteProviders: async () => {
+    await throttleRequest();
+    const response = await api.get('/favorites');
+    return response.data;
+  },
+
+  /**
+   * Add a provider to favorites
+   * @param {string} providerId - Provider ObjectId
+   */
+  addFavoriteProvider: async (providerId) => {
+    await throttleRequest();
+    const response = await api.post('/favorites', { providerId });
+    return response.data;
+  },
+
+  /**
+   * Remove a provider from favorites
+   * @param {string} providerId - Provider ObjectId
+   */
+  removeFavoriteProvider: async (providerId) => {
+    await throttleRequest();
+    const response = await api.delete(`/favorites/${providerId}`);
+    return response.data;
+  },
+
+  /**
+   * Check if a provider is in favorites
+   * @param {string} providerId - Provider ObjectId
+   */
+  isFavoriteProvider: async (providerId) => {
+    await throttleRequest();
+    const response = await api.get(`/favorites/check/${providerId}`);
+    return response.data;
+  },
+
+  /**
+   * Bulk check favorite statuses for multiple providers
+   * @param {Array<string>} providerIds - Array of Provider ObjectIds
+   */
+  checkFavoriteStatuses: async (providerIds) => {
+    await throttleRequest();
+    const response = await api.post('/favorites/check-bulk', { providerIds });
     return response.data;
   }
 };

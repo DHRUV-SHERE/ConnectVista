@@ -1,9 +1,11 @@
+const logger = require('../utils/logger');
 const ServiceProvider = require('../models/ServiceProvider');
 const ProviderService = require('../models/ProviderService');
 const ProviderPortfolio = require('../models/ProviderPortfolio');
 const ProviderSchedule = require('../models/ProviderSchedule');
 const Review = require('../models/Review');
-const serviceCatalog = require('../../data/services.json');
+const catalogService = require('../services/catalogService');
+const serviceCatalog = { get serviceCategories() { return catalogService.getCatalog().serviceCategories; } };
 const mongoose = require('mongoose');
 
 /**
@@ -13,14 +15,96 @@ const mongoose = require('mongoose');
  */
 const getServicesWithPriceRange = async (req, res) => {
   try {
+    // Get location parameters for filtering
+    const { lat, lng, radius = 15 } = req.query;
+    const hasLocation = lat && lng;
+    const radiusInMeters = parseInt(radius) * 1000; // Convert km to meters
+
     // Get categories from static catalog
     const categories = serviceCatalog.serviceCategories.filter(cat => cat.id !== 'other');
 
-    // Aggregate price data from ProviderService collection
-    const priceAggregation = await ProviderService.aggregate([
+    // Build aggregation pipeline
+    let aggregationPipeline = [
       {
         $match: { isAvailable: true }
-      },
+      }
+    ];
+
+    // Add location-based filtering if coordinates provided
+    if (hasLocation) {
+      // First, we need to lookup the provider profile to get location
+      aggregationPipeline.push(
+        {
+          $lookup: {
+            from: 'serviceproviders',
+            localField: 'providerId',
+            foreignField: '_id',
+            as: 'providerProfile'
+          }
+        },
+        {
+          $unwind: '$providerProfile'
+        },
+        {
+          $match: {
+            'providerProfile.isVerified': true,
+            'providerProfile.businessAddress.coordinates': { $exists: true }
+          }
+        },
+        {
+          $addFields: {
+            distance: {
+              $let: {
+                vars: {
+                  distance: {
+                    $sqrt: {
+                      $add: [
+                        {
+                          $pow: [
+                            {
+                              $multiply: [
+                                { $subtract: [{ $arrayElemAt: ['$providerProfile.businessAddress.coordinates.coordinates', 1] }, parseFloat(lat)] },
+                                111.12 // Approximate km per degree latitude
+                              ]
+                            },
+                            2
+                          ]
+                        },
+                        {
+                          $pow: [
+                            {
+                              $multiply: [
+                                {
+                                  $multiply: [
+                                    { $subtract: [{ $arrayElemAt: ['$providerProfile.businessAddress.coordinates.coordinates', 0] }, parseFloat(lng)] },
+                                    { $cos: { $multiply: [parseFloat(lat), 0.0174533] } } // Convert lat to radians
+                                  ]
+                                },
+                                111.12
+                              ]
+                            },
+                            2
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                in: '$$distance'
+              }
+            }
+          }
+        },
+        {
+          $match: {
+            distance: { $lte: parseFloat(radius) }
+          }
+        }
+      );
+    }
+
+    // Group by service category to get counts and price ranges
+    aggregationPipeline.push(
       {
         $group: {
           _id: '$mainService.name',
@@ -29,9 +113,12 @@ const getServicesWithPriceRange = async (req, res) => {
           providerCount: { $sum: 1 }
         }
       }
-    ]);
+    );
 
-    // Create a map for quick lookup
+    // Aggregate price data from ProviderService collection
+    const priceAggregation = await ProviderService.aggregate(aggregationPipeline);
+
+    // Create a map for quick lookup by service name
     const priceMap = {};
     priceAggregation.forEach(item => {
       priceMap[item._id] = {
@@ -41,9 +128,9 @@ const getServicesWithPriceRange = async (req, res) => {
       };
     });
 
-    // Combine categories with price data
+    // Combine categories with price data - match by name instead of id
     const servicesWithPrices = categories.map(category => {
-      const priceData = priceMap[category.id] || { minPrice: 0, maxPrice: 0, providerCount: 0 };
+      const priceData = priceMap[category.name] || { minPrice: 0, maxPrice: 0, providerCount: 0 };
 
       // Format price range
       let formattedPrice = 'Prices vary';
@@ -71,11 +158,18 @@ const getServicesWithPriceRange = async (req, res) => {
 
     res.json({
       success: true,
-      data: servicesWithPrices
+      data: servicesWithPrices,
+      ...(hasLocation && { 
+        location: { 
+          lat: parseFloat(lat), 
+          lng: parseFloat(lng), 
+          radius: parseFloat(radius) 
+        } 
+      })
     });
 
   } catch (error) {
-    console.error('Get services with price range error:', error);
+    logger.error('Get services with price range error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch services'
@@ -95,10 +189,16 @@ const getNearbyProviders = async (req, res) => {
       lat,
       lng,
       radius = 15,
-      sortBy = 'distance',
       page = 1,
       limit = 20
     } = req.query;
+    const sortBy = req.query.sortBy || req.query.sort || 'distance';
+
+    // Optional server-side filters
+    const minRating = parseFloat(req.query.minRating);
+    const minPrice = parseFloat(req.query.minPrice);
+    const maxPrice = parseFloat(req.query.maxPrice);
+    const availableToday = ['today', 'true', '1'].includes(String(req.query.available || '').toLowerCase());
 
     // Validate coordinates
     const latitude = parseFloat(lat);
@@ -162,13 +262,49 @@ const getNearbyProviders = async (req, res) => {
       {
         $match: {
           'providerService.mainService.name': categoryId,
-          'providerService.isAvailable': true
+          'providerService.isAvailable': true,
+          ...(Number.isFinite(minRating) && minRating > 0 ? { 'rating.average': { $gte: minRating } } : {}),
+          ...(Number.isFinite(minPrice) || Number.isFinite(maxPrice)
+            ? {
+                'providerService.minPrice': {
+                  ...(Number.isFinite(minPrice) ? { $gte: minPrice } : {}),
+                  ...(Number.isFinite(maxPrice) ? { $lte: maxPrice } : {})
+                }
+              }
+            : {})
         }
       },
+      // Provider working schedule (used by ?available=today)
+      ...(availableToday
+        ? [
+            {
+              $lookup: {
+                from: 'providerschedules',
+                localField: '_id',
+                foreignField: 'providerId',
+                as: 'schedule'
+              }
+            },
+            {
+              // providers without a schedule document are treated as available (same default as the profile page)
+              $match: {
+                $or: [
+                  { schedule: { $size: 0 } },
+                  {
+                    'schedule.0.isAvailable': { $ne: false },
+                    [`schedule.0.weeklySchedule.${todayName()}.isAvailable`]: { $ne: false }
+                  }
+                ]
+              }
+            }
+          ]
+        : []),
       // Add computed fields
       {
         $addFields: {
           distance: { $divide: ['$distanceInMeters', 1000] }, // Convert to km
+          latitude: { $arrayElemAt: ['$businessAddress.coordinates.coordinates', 1] },
+          longitude: { $arrayElemAt: ['$businessAddress.coordinates.coordinates', 0] },
           serviceDetails: {
             mainService: '$providerService.mainService.name',
             subServices: '$providerService.subServices',
@@ -201,6 +337,8 @@ const getNearbyProviders = async (req, res) => {
           },
           businessImages: { $slice: ['$businessImages', 1] }, // Only first image
           distance: 1,
+          latitude: 1,
+          longitude: 1,
           serviceDetails: 1
         }
       }
@@ -211,6 +349,10 @@ const getNearbyProviders = async (req, res) => {
       case 'rating':
         pipeline.push({ $sort: { 'rating.average': -1, distance: 1 } });
         break;
+      case 'popular':
+        pipeline.push({ $sort: { totalJobsCompleted: -1, 'rating.count': -1, distance: 1 } });
+        break;
+      case 'price':
       case 'price-low':
         pipeline.push({ $sort: { 'serviceDetails.minPrice': 1, distance: 1 } });
         break;
@@ -253,20 +395,27 @@ const getNearbyProviders = async (req, res) => {
           latitude,
           longitude,
           radius: searchRadius,
-          sortBy
+          sortBy,
+          filters: {
+            minRating: Number.isFinite(minRating) ? minRating : null,
+            minPrice: Number.isFinite(minPrice) ? minPrice : null,
+            maxPrice: Number.isFinite(maxPrice) ? maxPrice : null,
+            availableToday
+          }
         },
         pagination: {
           page: pageNum,
           limit: limitNum,
           total: totalCount,
           totalPages: Math.ceil(totalCount / limitNum),
+          pages: Math.ceil(totalCount / limitNum),
           hasMore: skip + providers.length < totalCount
         }
       }
     });
 
   } catch (error) {
-    console.error('Get nearby providers error:', error);
+    logger.error('Get nearby providers error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch nearby providers'
@@ -343,7 +492,8 @@ const getProviderDetails = async (req, res) => {
           pipeline: [
             {
               $match: {
-                $expr: { $eq: ['$providerId', '$$providerId'] }
+                $expr: { $eq: ['$providerId', '$$providerId'] },
+                isHidden: { $ne: true }
               }
             },
             { $sort: { createdAt: -1 } },
@@ -451,8 +601,12 @@ const getProviderDetails = async (req, res) => {
           city: provider.businessAddress?.city,
           state: provider.businessAddress?.state,
           pinCode: provider.businessAddress?.pinCode,
-          coordinates: provider.businessAddress?.coordinates
+          coordinates: provider.businessAddress?.coordinates,
+          latitude: provider.businessAddress?.coordinates?.coordinates?.[1] ?? null,
+          longitude: provider.businessAddress?.coordinates?.coordinates?.[0] ?? null
         },
+        latitude: provider.businessAddress?.coordinates?.coordinates?.[1] ?? null,
+        longitude: provider.businessAddress?.coordinates?.coordinates?.[0] ?? null,
         images: provider.businessImages || []
       },
       services: provider.services ? {
@@ -494,13 +648,18 @@ const getProviderDetails = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get provider details error:', error);
+    logger.error('Get provider details error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch provider details'
     });
   }
 };
+
+// Weekday name (lowercase) in the platform timezone, matching ProviderSchedule.weeklySchedule keys
+function todayName() {
+  return new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' }).toLowerCase();
+}
 
 // Helper function to get default icon for category
 function getDefaultIcon(categoryId) {

@@ -1,0 +1,96 @@
+import { useMemo, useState } from 'react';
+import { CreditCard, Eye, IndianRupee } from 'lucide-react';
+import { Card, Modal, PageHeader, StatCard } from '../components/ui';
+import { DonutChart } from '../components/charts';
+import DataTable from '../components/DataTable';
+import StatusBadge from '../components/StatusBadge';
+import { useAsync } from '../hooks/useData';
+import { useServerList } from '../hooks/useServerList';
+import { getDashboardStats, getSubscriptions } from '../services/api';
+import { formatCurrency, formatDate, titleCase } from '../lib/format';
+
+const providerName = (s) => s.providerId?.businessName || s.providerId?.name || 'Unknown provider';
+
+function Detail({ label, children }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 border-b border-line py-2 text-sm last:border-0">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-ink">{children ?? '-'}</dd>
+    </div>
+  );
+}
+
+export default function Subscriptions() {
+  const [selected, setSelected] = useState(null);
+
+  // GET /subscriptions/all paginates but has no search / status / plan / date filters,
+  // so this table is server-paged only. Plan mix and active count come from the dashboard stats.
+  const list = useServerList(getSubscriptions, {});
+  const stats = useAsync(async () => (await getDashboardStats()).data.data, [], { toastError: false });
+  const planSplit = useMemo(() => (stats.data?.planMix || []).filter((p) => p.name && p.value > 0), [stats.data]);
+  const activeCount = planSplit.reduce((n, p) => n + p.value, 0);
+
+  const columns = [
+    { key: 'provider', header: 'Provider', accessor: providerName, primary: true,
+      render: (s) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium text-ink">{providerName(s)}</p>
+          <p className="truncate text-xs text-ink-3">{s.providerId?.userId?.email || '-'}</p>
+        </div>
+      ) },
+    { key: 'plan', header: 'Plan', accessor: (s) => s.plan },
+    { key: 'duration', header: 'Billing', accessor: (s) => titleCase(s.duration) },
+    { key: 'amount', header: 'Amount', align: 'right', accessor: (s) => s.amount || 0, render: (s) => formatCurrency(s.amount), csv: (s) => s.amount || 0 },
+    { key: 'start', header: 'Started', accessor: (s) => new Date(s.startDate || s.createdAt).getTime(), render: (s) => formatDate(s.startDate || s.createdAt), csv: (s) => formatDate(s.startDate || s.createdAt) },
+    { key: 'end', header: 'Ends', accessor: (s) => (s.endDate ? new Date(s.endDate).getTime() : null), render: (s) => formatDate(s.endDate), csv: (s) => formatDate(s.endDate) },
+    { key: 'status', header: 'Status', accessor: (s) => s.status, render: (s) => <StatusBadge status={s.status} /> },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Subscriptions" description="Provider plans and payment history." />
+
+      <section aria-label="Subscription totals" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label="Subscription payments" value={formatCurrency(list.body?.totalRevenue)} icon={IndianRupee} loading={list.loading && !list.body} hint="All successful payments" />
+        <StatCard label="Active subscriptions" value={activeCount} icon={CreditCard} loading={stats.loading && !stats.data} />
+        <StatCard label="Total records" value={list.total} loading={list.loading && !list.body} />
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-4">
+        <div className="xl:col-span-3">
+          <DataTable
+            caption="Subscriptions"
+            columns={columns}
+            {...list.tableProps}
+            searchable={false}
+            exportName="subscriptions"
+            rowActions={(s) => [{ label: 'View details', icon: Eye, onClick: () => setSelected(s) }]}
+            onRowClick={setSelected}
+            emptyIcon={CreditCard}
+            emptyTitle="No subscriptions"
+            emptyDescription="Provider subscriptions will appear here."
+          />
+        </div>
+        <Card padding="none" className="self-start">
+          <div className="border-b border-line px-4 py-3"><h2 className="text-h3 font-semibold text-ink">Active plan mix</h2></div>
+          <div className="p-4"><DonutChart loading={stats.loading} data={planSplit} /></div>
+        </Card>
+      </div>
+
+      <Modal open={!!selected} onClose={() => setSelected(null)} title={selected ? providerName(selected) : ''} description="Subscription details">
+        {selected && (
+          <dl>
+            <Detail label="Plan">{selected.plan}</Detail>
+            <Detail label="Billing">{titleCase(selected.duration)}</Detail>
+            <Detail label="Amount">{formatCurrency(selected.amount)}</Detail>
+            <Detail label="Status"><StatusBadge status={selected.status} /></Detail>
+            <Detail label="Started">{formatDate(selected.startDate || selected.createdAt)}</Detail>
+            <Detail label="Ends">{formatDate(selected.endDate)}</Detail>
+            <Detail label="Auto renew">{selected.autoRenew ? 'Yes' : 'No'}</Detail>
+            <Detail label="Transaction">{selected.paymentDetails?.transactionId}</Detail>
+          </dl>
+        )}
+      </Modal>
+    </div>
+  );
+}

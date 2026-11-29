@@ -1,4 +1,6 @@
-const serviceCatalog = require('../../data/services.json');
+const logger = require('../utils/logger');
+const catalogService = require('../services/catalogService');
+const serviceCatalog = { get serviceCategories() { return catalogService.getCatalog().serviceCategories; } };
 const ProviderService = require('../models/ProviderService');
 const ServiceProvider = require('../models/ServiceProvider');
 
@@ -22,7 +24,7 @@ const getCategories = async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Get categories error:', error);
+    logger.error('Get categories error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch categories'
@@ -56,7 +58,7 @@ const getSubServices = async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Get sub-services error:', error);
+    logger.error('Get sub-services error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch sub-services'
@@ -82,7 +84,7 @@ const getProviderService = async (req, res) => {
       data: providerService
     });
   } catch (error) {
-    console.error('Get provider service error:', error);
+    logger.error('Get provider service error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch provider service'
@@ -144,7 +146,7 @@ const saveProviderService = async (req, res) => {
       data: newService
     });
   } catch (error) {
-    console.error('Save provider service error:', error);
+    logger.error('Save provider service error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to save service'
@@ -170,7 +172,7 @@ const deleteProviderService = async (req, res) => {
       message: 'Service deleted successfully'
     });
   } catch (error) {
-    console.error('Delete provider service error:', error);
+    logger.error('Delete provider service error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to delete service'

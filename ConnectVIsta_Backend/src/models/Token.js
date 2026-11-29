@@ -26,9 +26,14 @@ const tokenSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  // Rotation bookkeeping: set when the token has been exchanged for a new one (kept for reuse detection)
+  usedAt: Date,
+  replacedBy: String, // hash of the token that replaced this one
 });
 
-// Auto-delete expired tokens after 7 days
+tokenSchema.index({ userId: 1 });
+tokenSchema.index({ refreshToken: 1 });
+// Auto-delete expired tokens 
 tokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 604800 });
 
 const Token = mongoose.model('Token', tokenSchema);

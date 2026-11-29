@@ -1,16 +1,27 @@
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
+import { notificationAPI } from '../services/notificationAPI';
+import { API_ORIGIN, getToken } from '../services/api';
 
 const SocketContext = createContext(null);
 
-const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+// socket.io must connect to the server ORIGIN; VITE_API_URL ends in /api and would be read as a namespace.
+const SOCKET_URL = API_ORIGIN;
 
 export const SocketProvider = ({ children }) => {
   const { user, isAuthenticated } = useAuth();
   const [isConnected, setIsConnected] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [categoryCounts, setCategoryCounts] = useState({
+    booking: 0,
+    payment: 0,
+    verification: 0,
+    system: 0,
+    promotion: 0,
+    review: 0
+  });
   const socketRef = useRef(null);
   const listenersRef = useRef(new Map());
 
@@ -27,17 +38,18 @@ export const SocketProvider = ({ children }) => {
     }
 
     // Get token from localStorage
-    const token = localStorage.getItem('token');
+    const token = getToken();
     if (!token) {
       return;
     }
 
     // Create socket connection
     const socket = io(SOCKET_URL, {
-      auth: { token },
+      // function form: fresh token is read on every (re)connect attempt
+      auth: (cb) => cb({ token: getToken() }),
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: 5,
+      reconnectionAttempts: 10,
       reconnectionDelay: 1000,
     });
 
@@ -55,6 +67,7 @@ export const SocketProvider = ({ children }) => {
     });
 
     socket.on('connect_error', (error) => {
+      // auth failure: try to pick up a refreshed token on the next retry (handled by auth callback)
       console.error('Socket connection error:', error.message);
       setIsConnected(false);
     });
@@ -80,6 +93,14 @@ export const SocketProvider = ({ children }) => {
       handleNewNotification(data.notification, 'booking:cancelled');
     });
 
+    // Lifecycle events: forwarded to subscribers only. The matching in-app
+    // notification arrives separately via 'notification:new', so counts stay correct.
+    ['booking:rescheduled', 'booking:reschedule-accepted', 'booking:reschedule-rejected', 'booking:started'].forEach((evt) => {
+      socket.on(evt, (data) => {
+        listenersRef.current.get(evt)?.forEach((cb) => cb(data?.notification || data));
+      });
+    });
+
     // General notification event
     socket.on('notification:new', (data) => {
       console.log('New notification:', data);
@@ -92,6 +113,16 @@ export const SocketProvider = ({ children }) => {
       setUnreadCount(data.count || 0);
     });
 
+    // Notification category counts update event
+    socket.on('notification:counts', (data) => {
+      console.log('Notification category counts update:', data);
+      setCategoryCounts(prev => ({
+        ...prev,
+        ...data
+      }));
+      if (data.total !== undefined) setUnreadCount(data.total);
+    });
+
     // Cleanup on unmount
     return () => {
       socket.disconnect();
@@ -99,6 +130,23 @@ export const SocketProvider = ({ children }) => {
       setIsConnected(false);
     };
   }, [isAuthenticated, user]);
+
+  // Fetch initial counts when authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const fetchCounts = async () => {
+      try {
+        const response = await notificationAPI.getCategoryCounts();
+        if (response.success) {
+          if (response.data.total !== undefined) setUnreadCount(response.data.total);
+          setCategoryCounts(prev => ({ ...prev, ...response.data }));
+        }
+      } catch (error) {
+        console.error('Failed to fetch initial unread counts:', error);
+      }
+    };
+    fetchCounts();
+  }, [isAuthenticated]);
 
   // Handle new notification
   const handleNewNotification = useCallback((notification, eventType) => {
@@ -109,6 +157,14 @@ export const SocketProvider = ({ children }) => {
 
     // Increment unread count
     setUnreadCount(prev => prev + 1);
+
+    // Increment category count
+    if (notification.category) {
+      setCategoryCounts(prev => ({
+        ...prev,
+        [notification.category]: (prev[notification.category] || 0) + 1
+      }));
+    }
 
     // Notify all listeners for this event type
     const listeners = listenersRef.current.get(eventType);
@@ -142,22 +198,54 @@ export const SocketProvider = ({ children }) => {
   // Reset unread count
   const resetUnreadCount = useCallback(() => {
     setUnreadCount(0);
+    setCategoryCounts({
+      booking: 0,
+      payment: 0,
+      verification: 0,
+      system: 0,
+      promotion: 0,
+      review: 0
+    });
   }, []);
 
   // Clear notifications
   const clearNotifications = useCallback(() => {
     setNotifications([]);
-    setUnreadCount(0);
-  }, []);
+    resetUnreadCount();
+  }, [resetUnreadCount]);
 
-  // Set initial unread count (called when fetching from API)
+  // Set initial unread count and category counts
   const setInitialUnreadCount = useCallback((count) => {
     setUnreadCount(count);
+  }, []);
+
+  const setInitialCounts = useCallback((counts) => {
+    if (counts.total !== undefined) setUnreadCount(counts.total);
+    setCategoryCounts(prev => ({
+      ...prev,
+      ...counts
+    }));
   }, []);
 
   // Update unread count (called when marking as read)
   const updateUnreadCount = useCallback((count) => {
     setUnreadCount(count);
+  }, []);
+
+  // Mark category as read
+  const markCategoryAsRead = useCallback(async (category) => {
+    try {
+      const response = await notificationAPI.markByCategoryAsRead(category);
+      if (response.success) {
+        setCategoryCounts(prev => ({
+          ...prev,
+          ...response.data
+        }));
+        if (response.data.total !== undefined) setUnreadCount(response.data.total);
+      }
+    } catch (error) {
+      console.error('Failed to mark category as read:', error);
+    }
   }, []);
 
   // Emit event to socket
@@ -172,12 +260,15 @@ export const SocketProvider = ({ children }) => {
     isConnected,
     notifications,
     unreadCount,
+    categoryCounts,
     subscribe,
     emit,
     resetUnreadCount,
     clearNotifications,
     setInitialUnreadCount,
-    updateUnreadCount
+    setInitialCounts,
+    updateUnreadCount,
+    markCategoryAsRead
   };
 
   return (

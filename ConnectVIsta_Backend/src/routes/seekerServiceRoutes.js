@@ -5,6 +5,8 @@ const {
   getProviderDetails
 } = require('../controllers/seekerServiceController');
 const auth = require('../middleware/auth');
+const { cacheResponse } = require('../utils/cache');
+const { validateParams } = require('../middleware/validate');
 
 const router = express.Router();
 
@@ -13,7 +15,8 @@ const router = express.Router();
  * @desc    Get all service categories with aggregated price ranges
  * @access  Protected (seeker only)
  */
-router.get('/services', auth(['seeker']), getServicesWithPriceRange);
+// Price ranges are not user-specific: cache 60s (auth still enforced first)
+router.get('/services', auth(['seeker']), cacheResponse(60 * 1000, 'private'), getServicesWithPriceRange);
 
 /**
  * @route   GET /api/seeker/services/:categoryId/providers
@@ -33,6 +36,6 @@ router.get('/services/:categoryId/providers', auth(['seeker']), getNearbyProvide
  * @desc    Get detailed provider profile with portfolio, reviews, and schedule
  * @access  Protected (seeker only)
  */
-router.get('/providers/:providerId', auth(['seeker']), getProviderDetails);
+router.get('/providers/:providerId', validateParams(['providerId']), auth(['seeker']), getProviderDetails);
 
 module.exports = router;
