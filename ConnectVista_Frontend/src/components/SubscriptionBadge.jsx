@@ -22,13 +22,13 @@ export default function SubscriptionBadge() {
   if (!subscription) return null;
 
   return (
-    <div className="p-4 rounded-xl border-2" style={{ backgroundColor: 'var(--success-light)', borderColor: 'var(--accent-color)' }}>
-      <div className="flex items-center gap-2 mb-2">
-        <Crown size={20} style={{ color: 'var(--accent-color)' }} />
-        <span className="font-bold" style={{ color: 'var(--text-color)' }}>{subscription.plan} Plan</span>
+    <div className="rounded-card border border-success/30 bg-success-soft p-4">
+      <div className="mb-2 flex items-center gap-2">
+        <Crown size={20} className="text-success" aria-hidden="true" />
+        <span className="font-semibold text-ink">{subscription.plan} Plan</span>
       </div>
-      <div className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-color)', opacity: 0.8 }}>
-        <Calendar size={16} />
+      <div className="flex items-center gap-2 text-sm text-ink-2">
+        <Calendar size={16} aria-hidden="true" />
         <span>Expires: {new Date(subscription.endDate).toLocaleDateString()}</span>
       </div>
     </div>

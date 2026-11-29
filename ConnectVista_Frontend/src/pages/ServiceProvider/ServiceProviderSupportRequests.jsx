@@ -1,13 +1,59 @@
-import { useState, useEffect } from 'react';
-import { Eye, Trash2, Plus, AlertCircle, Clock, CheckCircle, Search, Filter, Flag } from 'lucide-react';
+import { useState, useEffect, useCallback, memo } from 'react';
+import { Eye, Trash2, Plus, AlertCircle, Clock, CheckCircle, Flag, LifeBuoy, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supportService } from '../../services/supportService';
-import PageTransitionLoader from '../../components/PageTransitionLoader';
 import NeedSupportModal from '../../components/NeedSupportModal';
+import { Button, Select, Badge, Modal, Skeleton, EmptyState, PageHeader, Card } from '../../components/ui';
+
+const statusTone = { open: 'danger', 'in-progress': 'warning', resolved: 'success', closed: 'neutral' };
+const priorityTone = { low: 'success', medium: 'warning', high: 'danger', urgent: 'danger' };
+const statusIcons = { open: AlertCircle, 'in-progress': Clock, resolved: CheckCircle, closed: CheckCircle };
+const cap = (s = '') => s.charAt(0).toUpperCase() + s.slice(1);
+
+const StatusBadge = ({ status }) => {
+  const Icon = statusIcons[status] || AlertCircle;
+  return <Badge tone={statusTone[status] || 'neutral'} icon={<Icon size={12} aria-hidden="true" />}>{cap(status)}</Badge>;
+};
+const PriorityBadge = ({ priority }) => (
+  <Badge tone={priorityTone[priority] || 'neutral'} icon={<Flag size={12} aria-hidden="true" />}>{cap(priority)}</Badge>
+);
+
+const RequestRow = memo(function RequestRow({ request, onView, onDelete }) {
+  return (
+    <li className="flex flex-col gap-3 px-4 py-4 sm:grid sm:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_1fr_auto] sm:items-center sm:gap-4 sm:px-5">
+      <div className="min-w-0">
+        <p className="truncate font-medium text-ink">{request.title}</p>
+        <p className="mt-0.5 text-sm text-ink-3 sm:hidden">
+          {cap(request.category)} · {new Date(request.createdAt).toLocaleDateString()}
+        </p>
+      </div>
+      <p className="hidden text-sm text-ink-2 sm:block">{cap(request.category)}</p>
+      <div><PriorityBadge priority={request.priority} /></div>
+      <div><StatusBadge status={request.status} /></div>
+      <p className="tnum hidden text-sm text-ink-2 sm:block">{new Date(request.createdAt).toLocaleDateString()}</p>
+      <div className="flex gap-2">
+        <Button size="sm" variant="secondary" iconLeft={<Eye size={16} />} onClick={() => onView(request)} aria-label={`View ${request.title}`}>
+          <span className="sm:sr-only">View</span>
+        </Button>
+        <Button size="sm" variant="ghost" className="text-danger" iconLeft={<Trash2 size={16} />} onClick={() => onDelete(request._id)} aria-label={`Delete ${request.title}`}>
+          <span className="sm:sr-only">Delete</span>
+        </Button>
+      </div>
+    </li>
+  );
+});
+
+const Detail = ({ label, children }) => (
+  <div>
+    <dt className="text-sm font-medium text-ink-3">{label}</dt>
+    <dd className="mt-1 text-ink">{children}</dd>
+  </div>
+);
 
 const ProviderSupportRequests = () => {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
@@ -17,34 +63,10 @@ const ProviderSupportRequests = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
 
-  const statusColors = {
-    'open': '#FF6B6B',
-    'in-progress': '#FFA500',
-    'resolved': '#32CD32',
-    'closed': '#708090'
-  };
-
-  const priorityColors = {
-    'low': '#4CAF50',
-    'medium': '#FFA500',
-    'high': '#FF6B6B',
-    'urgent': '#DC143C'
-  };
-
-  const statusIcons = {
-    'open': AlertCircle,
-    'in-progress': Clock,
-    'resolved': CheckCircle,
-    'closed': CheckCircle
-  };
-
-  useEffect(() => {
-    fetchRequests();
-  }, [page, limit, statusFilter, priorityFilter]);
-
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       setLoading(true);
+      setError(false);
       const filters = {};
       if (statusFilter) filters.status = statusFilter;
       if (priorityFilter) filters.priority = priorityFilter;
@@ -54,328 +76,167 @@ const ProviderSupportRequests = () => {
         setRequests(response.data);
         setTotal(response.pagination.total);
       }
-    } catch (error) {
+    } catch (err) {
       toast.error('Failed to load support requests');
-      console.error(error);
+      console.error(err);
+      setError(true);
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, limit, statusFilter, priorityFilter]);
 
-  const handleViewRequest = (request) => {
+  useEffect(() => {
+    fetchRequests();
+  }, [fetchRequests]);
+
+  const handleViewRequest = useCallback((request) => {
     setSelectedRequest(request);
     setShowModal(true);
-  };
+  }, []);
 
-  const handleDelete = async (id) => {
+  const handleDelete = useCallback(async (id) => {
     if (!window.confirm('Are you sure you want to delete this support request?')) return;
-
     try {
       const response = await supportService.deleteSupportRequest(id);
       if (response.success) {
         toast.success('Request deleted successfully');
         fetchRequests();
       }
-    } catch (error) {
+    } catch {
       toast.error('Failed to delete request');
     }
-  };
+  }, [fetchRequests]);
 
   const totalPages = Math.ceil(total / limit);
-
-  if (loading && page === 1) {
-    return <PageTransitionLoader />;
-  }
+  const filtered = statusFilter || priorityFilter;
 
   return (
-    <div className="p-8" style={{ backgroundColor: 'var(--bg-color)' }}>
-      <div className="max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-4xl font-bold mb-2" style={{ color: 'var(--text-color)' }}>
-              My Support Requests
-            </h1>
-            <p style={{ color: 'var(--text-color)' }}>
-              View and manage your support requests
-            </p>
-          </div>
-          <button
-            onClick={() => setShowSupportModal(true)}
-            className="px-6 py-3 rounded-lg font-semibold text-white flex items-center gap-2"
-            style={{ backgroundColor: 'var(--accent-color)' }}
-          >
-            <Plus className="w-5 h-5" />
-            New Request
-          </button>
-        </div>
+    <div>
+      <PageHeader
+        title="My Support Requests"
+        description="View and manage your support requests"
+        actions={<Button iconLeft={<Plus size={18} />} onClick={() => setShowSupportModal(true)}>New Request</Button>}
+      />
 
-        {/* Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            className="p-3 rounded-lg border"
-            style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-          >
-            <option value="">All Status</option>
-            <option value="open">Open</option>
-            <option value="in-progress">In Progress</option>
-            <option value="resolved">Resolved</option>
-            <option value="closed">Closed</option>
-          </select>
-
-          <select
-            value={priorityFilter}
-            onChange={(e) => {
-              setPriorityFilter(e.target.value);
-              setPage(1);
-            }}
-            className="p-3 rounded-lg border"
-            style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-          >
-            <option value="">All Priority</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-            <option value="urgent">Urgent</option>
-          </select>
-
-          <select
-            value={limit}
-            onChange={(e) => {
-              setLimit(parseInt(e.target.value));
-              setPage(1);
-            }}
-            className="p-3 rounded-lg border"
-            style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-          >
-            <option value={10}>10 per page</option>
-            <option value={20}>20 per page</option>
-            <option value={50}>50 per page</option>
-          </select>
-        </div>
-
-        {/* Requests Table */}
-        <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--border-color)' }}>
-          <table className="w-full">
-            <thead>
-              <tr style={{ backgroundColor: 'var(--card-bg)', borderBottom: `1px solid var(--border-color)` }}>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Title</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Category</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Priority</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Status</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Date</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {requests.length === 0 ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-8 text-center" style={{ color: 'var(--text-color)' }}>
-                    <div className="flex flex-col items-center gap-2">
-                      <AlertCircle className="w-8 h-8 opacity-50" />
-                      <p>No support requests yet</p>
-                      <button
-                        onClick={() => setShowSupportModal(true)}
-                        className="mt-2 px-4 py-2 rounded-lg text-white"
-                        style={{ backgroundColor: 'var(--accent-color)' }}
-                      >
-                        Create Your First Request
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                requests.map((request) => {
-                  const StatusIcon = statusIcons[request.status];
-                  return (
-                    <tr key={request._id} style={{ borderBottom: `1px solid var(--border-color)` }}>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>
-                        <div className="max-w-xs truncate">{request.title}</div>
-                      </td>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>
-                        {request.category.charAt(0).toUpperCase() + request.category.slice(1)}
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <Flag className="w-4 h-4" style={{ color: priorityColors[request.priority] }} />
-                          <span style={{ color: priorityColors[request.priority], fontWeight: '600' }}>
-                            {request.priority.charAt(0).toUpperCase() + request.priority.slice(1)}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <StatusIcon className="w-4 h-4" style={{ color: statusColors[request.status] }} />
-                          <span style={{ color: statusColors[request.status], fontWeight: '600' }}>
-                            {request.status.charAt(0).toUpperCase() + request.status.slice(1)}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>
-                        {new Date(request.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleViewRequest(request)}
-                            className="p-2 rounded-lg transition-all"
-                            style={{ backgroundColor: 'var(--accent-color)', color: 'white' }}
-                            title="View details"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(request._id)}
-                            className="p-2 rounded-lg transition-all"
-                            style={{ backgroundColor: '#dc3545', color: 'white' }}
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination */}
-        {requests.length > 0 && (
-          <div className="mt-8 flex items-center justify-between">
-            <div style={{ color: 'var(--text-color)' }}>
-              Showing {(page - 1) * limit + 1} to {Math.min(page * limit, total)} of {total} requests
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage(Math.max(1, page - 1))}
-                disabled={page === 1}
-                className="px-4 py-2 rounded-lg border disabled:opacity-50"
-                style={{ borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-              >
-                Previous
-              </button>
-              <div className="flex items-center gap-1">
-                {Array.from({ length: Math.min(totalPages, 5) }).map((_, i) => (
-                  <button
-                    key={i + 1}
-                    onClick={() => setPage(i + 1)}
-                    className={`px-3 py-2 rounded-lg ${page === i + 1 ? 'font-bold' : ''}`}
-                    style={{
-                      backgroundColor: page === i + 1 ? 'var(--accent-color)' : 'var(--card-bg)',
-                      color: page === i + 1 ? 'white' : 'var(--text-color)',
-                      border: `1px solid var(--border-color)`
-                    }}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
-              </div>
-              <button
-                onClick={() => setPage(Math.min(totalPages, page + 1))}
-                disabled={page === totalPages}
-                className="px-4 py-2 rounded-lg border disabled:opacity-50"
-                style={{ borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Select aria-label="Filter by status" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+          <option value="">All Status</option>
+          <option value="open">Open</option>
+          <option value="in-progress">In Progress</option>
+          <option value="resolved">Resolved</option>
+          <option value="closed">Closed</option>
+        </Select>
+        <Select aria-label="Filter by priority" value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }}>
+          <option value="">All Priority</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="urgent">Urgent</option>
+        </Select>
+        <Select aria-label="Requests per page" value={limit} onChange={(e) => { setLimit(parseInt(e.target.value)); setPage(1); }}>
+          <option value={10}>10 per page</option>
+          <option value={20}>20 per page</option>
+          <option value={50}>50 per page</option>
+        </Select>
       </div>
 
-      {/* Detail Modal */}
-      {showModal && selectedRequest && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto" style={{ backgroundColor: '#FFFFFF' }}>
-            <div className="p-8">
-              <div className="flex justify-between items-start mb-6">
-                <h2 className="text-2xl font-bold" style={{ color: '#000000' }}>
-                  Request Details
-                </h2>
-                <button
-                  onClick={() => setShowModal(false)}
-                  className="text-2xl"
-                  style={{ color: '#000000' }}
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: '#000000' }}>Title</label>
-                  <p style={{ color: '#000000' }}>{selectedRequest.title}</p>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: '#000000' }}>Description</label>
-                  <p className="p-4 rounded bg-gray-100" style={{ color: '#000000', backgroundColor: '#F8F8F8' }}>
-                    {selectedRequest.description}
-                  </p>
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: '#000000' }}>Category</label>
-                    <p style={{ color: '#000000' }}>
-                      {selectedRequest.category.charAt(0).toUpperCase() + selectedRequest.category.slice(1)}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: '#000000' }}>Priority</label>
-                    <p style={{ color: priorityColors[selectedRequest.priority] }}>
-                      {selectedRequest.priority.charAt(0).toUpperCase() + selectedRequest.priority.slice(1)}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: '#000000' }}>Status</label>
-                    <p style={{ color: statusColors[selectedRequest.status] }}>
-                      {selectedRequest.status.charAt(0).toUpperCase() + selectedRequest.status.slice(1)}
-                    </p>
-                  </div>
-                </div>
-                {selectedRequest.adminNotes && (
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: '#000000' }}>Admin Notes</label>
-                    <p className="p-4 rounded bg-gray-100" style={{ color: '#000000', backgroundColor: '#F8F8F8' }}>
-                      {selectedRequest.adminNotes}
-                    </p>
-                  </div>
-                )}
-                <div className="pt-4 border-t" style={{ borderColor: '#E0E0E0' }}>
-                  <p className="text-sm" style={{ color: '#666666', opacity: 0.7 }}>
-                    Created: {new Date(selectedRequest.createdAt).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex gap-2 justify-end mt-6">
-                <button
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 rounded-lg border"
-                  style={{ borderColor: '#E0E0E0', color: '#000000', backgroundColor: '#F8F8F8' }}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
+      {loading ? (
+        <Card padding="none" aria-busy="true">
+          <ul className="divide-y divide-line">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <li key={i} className="flex items-center gap-4 px-5 py-4">
+                <Skeleton className="h-4 flex-1" />
+                <Skeleton className="h-6 w-20" />
+                <Skeleton className="h-6 w-20" />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : error ? (
+        <EmptyState
+          icon={AlertCircle}
+          title="Could not load requests"
+          description="Something went wrong while fetching your support requests."
+          action={<Button variant="secondary" iconLeft={<RefreshCw size={16} />} onClick={fetchRequests}>Retry</Button>}
+        />
+      ) : requests.length === 0 ? (
+        <EmptyState
+          icon={LifeBuoy}
+          title={filtered ? 'No matching requests' : 'No support requests yet'}
+          description={filtered ? 'Try changing or clearing the filters.' : 'When you need help, create a request and our team will respond.'}
+          action={<Button onClick={() => setShowSupportModal(true)} iconLeft={<Plus size={16} />}>Create Your First Request</Button>}
+        />
+      ) : (
+        <Card padding="none" className="overflow-hidden">
+          <div className="hidden gap-4 border-b border-line bg-surface-2 px-5 py-3 text-sm font-semibold text-ink-2 sm:grid sm:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_1fr_auto]">
+            <span>Title</span><span>Category</span><span>Priority</span><span>Status</span><span>Date</span>
+            <span className="w-[5.5rem]">Actions</span>
           </div>
+          <ul className="divide-y divide-line">
+            {requests.map((r) => (
+              <RequestRow key={r._id} request={r} onView={handleViewRequest} onDelete={handleDelete} />
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {!loading && !error && requests.length > 0 && (
+        <div className="mt-5 flex flex-col items-center justify-between gap-3 sm:flex-row">
+          <p className="tnum text-sm text-ink-2">
+            Showing {(page - 1) * limit + 1} to {Math.min(page * limit, total)} of {total} requests
+          </p>
+          <nav aria-label="Pagination" className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" disabled={page === 1} onClick={() => setPage(Math.max(1, page - 1))}>Previous</Button>
+            {Array.from({ length: Math.min(totalPages, 5) }).map((_, i) => (
+              <Button
+                key={i + 1}
+                size="sm"
+                variant={page === i + 1 ? 'primary' : 'secondary'}
+                aria-current={page === i + 1 ? 'page' : undefined}
+                onClick={() => setPage(i + 1)}
+              >
+                {i + 1}
+              </Button>
+            ))}
+            <Button size="sm" variant="secondary" disabled={page === totalPages} onClick={() => setPage(Math.min(totalPages, page + 1))}>Next</Button>
+          </nav>
         </div>
       )}
 
-      {/* Create Support Modal */}
-      <NeedSupportModal 
-        isOpen={showSupportModal} 
+      <Modal
+        open={showModal && !!selectedRequest}
+        onClose={() => setShowModal(false)}
+        title="Request Details"
+        size="lg"
+        footer={<Button variant="secondary" onClick={() => setShowModal(false)}>Close</Button>}
+      >
+        {selectedRequest && (
+          <dl className="space-y-4 pt-1">
+            <Detail label="Title">{selectedRequest.title}</Detail>
+            <Detail label="Description">
+              <p className="whitespace-pre-wrap rounded-control bg-surface-2 p-4">{selectedRequest.description}</p>
+            </Detail>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Detail label="Category">{cap(selectedRequest.category)}</Detail>
+              <Detail label="Priority"><PriorityBadge priority={selectedRequest.priority} /></Detail>
+              <Detail label="Status"><StatusBadge status={selectedRequest.status} /></Detail>
+            </div>
+            {selectedRequest.adminNotes && (
+              <Detail label="Admin Notes">
+                <p className="whitespace-pre-wrap rounded-control bg-surface-2 p-4">{selectedRequest.adminNotes}</p>
+              </Detail>
+            )}
+            <p className="border-t border-line pt-4 text-sm text-ink-3">
+              Created: {new Date(selectedRequest.createdAt).toLocaleString()}
+            </p>
+          </dl>
+        )}
+      </Modal>
+
+      <NeedSupportModal
+        isOpen={showSupportModal}
         onClose={() => setShowSupportModal(false)}
-        onSuccess={() => {
-          fetchRequests();
-        }}
+        onSuccess={() => { fetchRequests(); }}
       />
     </div>
   );

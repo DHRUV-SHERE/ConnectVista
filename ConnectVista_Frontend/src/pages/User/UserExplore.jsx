@@ -1,947 +1,403 @@
-import { useState, useMemo, useEffect } from "react";
-import BookingModal from "./UserBookingModel";
-import SimpleMapExplore from "../../components/User/SimpleMapExplore";
-import { motion, AnimatePresence } from "framer-motion";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams, Link } from "react-router-dom";
+import { AlertCircle, GitCompareArrows, List, Map as MapIcon, RotateCcw, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import toast from "react-hot-toast";
-import {
-  Search,
-  MapPin,
-  Star,
-  IndianRupee,
-  Map,
-  List,
-  Clock,
-  Shield,
-  Award,
-  Phone,
-  Mail,
-  ArrowLeft,
-  Heart,
-  Share2,
-  Calendar,
-  Image,
-  MessageSquare,
-  ChevronRight,
-  AlertCircle,
-} from "lucide-react";
-import { useSearchParams } from "react-router-dom";
-import { serviceAPI, getCurrentLocation } from '../../services/serviceAPI';
+import { serviceAPI } from "../../services/serviceAPI";
+import { Badge, Button, EmptyState, Input, Modal, PageHeader, Select, Skeleton, cx } from "../../components/ui";
+import { useDebouncedValue, useFavorites, useUserLocation } from "../../components/User/hooks";
+import { addRecentlyViewed } from "../../components/User/recentlyViewed";
+import { ACTIVE_STATUSES, formatDistance, inr } from "../../components/User/bookingStatus";
+import { iconForCategory } from "../../components/User/categoryIcon";
+import ProviderCard from "../../components/User/ProviderCard";
+import ProviderProfileModal from "../../components/User/ProviderProfileModal";
+import BookingModal from "./UserBookingModel";
+
+const ProviderMap = lazy(() => import("../../components/User/ProviderMap"));
+
+const SORTS = [
+  { value: "distance", label: "Nearest first" },
+  { value: "rating", label: "Highest rated" },
+  { value: "popular", label: "Most popular" },
+  { value: "experience", label: "Most experienced" },
+  { value: "price-low", label: "Price: low to high" },
+  { value: "price-high", label: "Price: high to low" },
+];
+const RADII = [5, 10, 15, 25, 50];
+const VIEWS = [{ id: "list", label: "List", Icon: List }, { id: "map", label: "Map", Icon: MapIcon }];
+const MAX_COMPARE = 3;
+const PAGE_SIZE = 20;
+const priceOf = (p) => p.serviceDetails?.minPrice ?? p.startingPrice ?? null;
+
+function CompareModal({ providers, onClose, onRemove, onView }) {
+  const rows = [
+    ["Rating", (p) => `${(p.rating?.average || 0).toFixed(1)} (${p.rating?.count || 0})`],
+    ["Starting price", (p) => (priceOf(p) != null ? inr(priceOf(p)) : "On request")],
+    ["Distance", (p) => (p.distance != null ? formatDistance(p.distance) : "-")],
+    ["Experience", (p) => `${p.experienceYears ?? 0} yr`],
+    ["Jobs completed", (p) => p.totalJobsCompleted ?? 0],
+    ["Verified", (p) => (p.isVerified ? "Yes" : "No")],
+    ["Availability", (p) => (p.isAvailable !== false ? "Available" : "Busy")],
+  ];
+  return (
+    <Modal open onClose={onClose} size="lg" title="Compare providers" description="Side by side, so the choice is easy.">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[30rem] text-sm">
+          <thead>
+            <tr>
+              <th className="w-32 py-2 text-left font-medium text-ink-3"><span className="sr-only">Attribute</span></th>
+              {providers.map((p) => (
+                <th key={p._id} scope="col" className="px-3 py-2 text-left align-top">
+                  <span className="block font-display text-base font-semibold text-ink">{p.businessName || p.name}</span>
+                  <button type="button" onClick={() => onRemove(p)} className="text-xs font-normal text-ink-3 hover:text-danger hover:underline cursor-pointer">Remove</button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map(([label, fn]) => (
+              <tr key={label}>
+                <th scope="row" className="py-2.5 pr-3 text-left font-medium text-ink-3">{label}</th>
+                {providers.map((p) => <td key={p._id} className="tnum px-3 py-2.5 text-ink">{fn(p)}</td>)}
+              </tr>
+            ))}
+            <tr>
+              <th scope="row" className="py-3" />
+              {providers.map((p) => (
+                <td key={p._id} className="px-3 py-3"><Button size="sm" variant="secondary" onClick={() => onView(p)}>View profile</Button></td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </Modal>
+  );
+}
 
 const UserExplore = () => {
-  const [showBookingModal, setShowBookingModal] = useState(false);
-  const [selectedProviderForBooking, setSelectedProviderForBooking] = useState(null);
-  const [viewMode, setViewMode] = useState("list");
-  const [selectedCategory, setSelectedCategory] = useState("all");
-  const [sortBy, setSortBy] = useState("rating");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [locationQuery, setLocationQuery] = useState("");
-  const [selectedProvider, setSelectedProvider] = useState(null);
-  const [favorites, setFavorites] = useState(new Set());
-  const [providers, setProviders] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [params, setParams] = useSearchParams();
+  const categoryId = params.get("categoryId") || params.get("serviceId");
+  const serviceName = params.get("serviceName") || "";
+
+  const { location, error: locationError } = useUserLocation();
+  const { favorites, toggleFavorite } = useFavorites();
+
+  const [categories, setCategories] = useState({ status: "loading", items: [] });
+  const [providers, setProviders] = useState({ status: "idle", items: [], pagination: null, loadingMore: false });
+  const reqId = useRef(0);
   const [userBookings, setUserBookings] = useState([]);
-  const [userLocation, setUserLocation] = useState(null);
-  const [searchParams] = useSearchParams();
-  const categoryId = searchParams.get('categoryId') || searchParams.get('serviceId'); // Support both for backward compatibility
-  const serviceName = searchParams.get('serviceName');
-  const [locationError, setLocationError] = useState(null);
-  const [searchRadius, setSearchRadius] = useState(15);
 
-  // Get user location on component mount
+  const [view, setView] = useState("list");
+  const [sortBy, setSortBy] = useState("distance");
+  const [radius, setRadius] = useState(15);
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search, 250).trim().toLowerCase();
+  const [minRating, setMinRating] = useState(0);
+  const [maxPrice, setMaxPrice] = useState("");
+  const maxPriceQ = useDebouncedValue(maxPrice, 450);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+
+  const [selected, setSelected] = useState(null);
+  const [mapPick, setMapPick] = useState(null);
+  const [bookingFor, setBookingFor] = useState(null);
+  const [compare, setCompare] = useState([]);
+  const [showCompare, setShowCompare] = useState(false);
+
+  // Category list (also used to resolve a free-text search from Home).
+  const loadCategories = useCallback(async () => {
+    setCategories((c) => ({ ...c, status: "loading" }));
+    try {
+      const res = await serviceAPI.getSeekerServices({});
+      setCategories({ status: res.success ? "ready" : "error", items: res.data || [] });
+    } catch {
+      setCategories({ status: "error", items: [] });
+    }
+  }, []);
+  useEffect(() => { loadCategories(); }, [loadCategories]);
+
   useEffect(() => {
-    const getUserLocation = async () => {
-      try {
-        const location = await getCurrentLocation();
-        setUserLocation(location);
-        setLocationError(null);
-      } catch (error) {
-        console.log('Could not get user location:', error);
-        setLocationError('Location access denied. Using default location.');
-        // Set default location (India center)
-        setUserLocation({ lat: 23.0225, lng: 72.5714 });
-      }
-    };
-
-    const fetchUserBookings = async () => {
-      try {
-        const response = await serviceAPI.getSeekerBookings();
-        if (response.success) {
-          setUserBookings(response.data.bookings || []);
-        }
-      } catch (error) {
-        console.error('Error fetching user bookings:', error);
-      }
-    };
-
-    const fetchFavorites = async () => {
-      try {
-        const response = await serviceAPI.getFavoriteProviders();
-        if (response.success) {
-          const favoriteIds = new Set(response.data.map(fav => fav.provider.id));
-          setFavorites(favoriteIds);
-        }
-      } catch (error) {
-        console.error('Error fetching favorites:', error);
-      }
-    };
-
-    // Add delay to prevent simultaneous calls
-    const timeoutId = setTimeout(() => {
-      getUserLocation();
-      fetchUserBookings();
-      fetchFavorites();
-    }, 50);
-    return () => clearTimeout(timeoutId);
+    serviceAPI.getSeekerBookings().then((r) => r.success && setUserBookings(r.data.bookings || [])).catch(() => {});
   }, []);
 
-  // Check if user has an active booking in this category
+  // Home passes ?serviceName= only; map it to a category when we can.
+  const resolved = useMemo(() => {
+    if (categoryId || !serviceName || categories.status !== "ready") return null;
+    const term = serviceName.toLowerCase();
+    return categories.items.find((c) => c.name.toLowerCase().includes(term) || term.includes(c.name.toLowerCase().split(/[ &,]/)[0])) || null;
+  }, [categoryId, serviceName, categories]);
+
+  useEffect(() => {
+    if (resolved) setParams({ categoryId: resolved.id, serviceName: resolved.name }, { replace: true });
+  }, [resolved, setParams]);
+
+  // Rating, price, verified and availability are filtered by the server (debounced price input).
+  const loadProviders = useCallback(async (pageNum = 1) => {
+    if (!categoryId || !location) return;
+    const id = ++reqId.current;
+    const more = pageNum > 1;
+    setProviders((p) => (more ? { ...p, loadingMore: true } : { status: "loading", items: [], pagination: null, loadingMore: false }));
+    try {
+      const res = await serviceAPI.getNearbyProviders(categoryId, {
+        lat: location.lat, lng: location.lng, radius, sortBy, page: pageNum, limit: PAGE_SIZE,
+        minRating: minRating || undefined, maxPrice: parseFloat(maxPriceQ) > 0 ? maxPriceQ : undefined,
+        verified: verifiedOnly, available: availableOnly,
+      });
+      if (id !== reqId.current) return;
+      if (!res.success) throw new Error(res.message);
+      const list = res.data?.providers || [];
+      setProviders((p) => ({ status: "ready", items: more ? [...p.items, ...list.filter((n) => !p.items.some((o) => o._id === n._id))] : list, pagination: res.data?.pagination || null, loadingMore: false }));
+    } catch (e) {
+      if (id !== reqId.current) return;
+      console.error("Error fetching nearby providers:", e);
+      if (more) {
+        toast.error("Could not load more providers");
+        setProviders((p) => ({ ...p, loadingMore: false }));
+      } else setProviders({ status: "error", items: [], pagination: null, loadingMore: false });
+    }
+  }, [categoryId, location, radius, sortBy, minRating, maxPriceQ, verifiedOnly, availableOnly]);
+  useEffect(() => { loadProviders(1); }, [loadProviders]);
+
   const activeBookingInCategory = useMemo(() => {
-    if (!categoryId || userBookings.length === 0) return null;
-    
-    return userBookings.find(booking => {
-      const bCategoryId = booking.serviceId?._id || booking.serviceId?.id || booking.serviceId;
-      return bCategoryId === categoryId && 
-             !['completed', 'cancelled', 'rejected'].includes(booking.status);
+    if (!categoryId) return false;
+    return userBookings.some((b) => {
+      const id = b.serviceId?._id || b.serviceId?.id || b.serviceId;
+      return id === categoryId && ACTIVE_STATUSES.includes(b.status);
     });
   }, [userBookings, categoryId]);
 
-  // Fetch nearby providers for the selected category with geolocation
-  useEffect(() => {
-    const fetchNearbyProviders = async () => {
-      if (!categoryId) return;
+  const filtered = useMemo(
+    () => (q ? providers.items.filter((p) => `${p.name || ""} ${p.businessName || ""} ${p.description || ""}`.toLowerCase().includes(q)) : providers.items),
+    [providers.items, q]
+  );
+  const total = providers.pagination?.total ?? providers.items.length;
+  const hasMore = !!providers.pagination && providers.pagination.page < (providers.pagination.pages || providers.pagination.totalPages || 1);
+  const filtersActive = !!(minRating || maxPriceQ || verifiedOnly || availableOnly);
 
-      // Wait for location to be available
-      if (!userLocation) {
-        setLoading(true);
-        return;
-      }
+  const activeFilterCount = [minRating, maxPrice, verifiedOnly, availableOnly].filter(Boolean).length;
+  const resetFilters = () => { setSearch(""); setMinRating(0); setMaxPrice(""); setVerifiedOnly(false); setAvailableOnly(false); };
 
-      try {
-        setLoading(true);
+  const openProfile = useCallback((p) => {
+    setSelected(p);
+    addRecentlyViewed(p, { categoryId, serviceName });
+  }, [categoryId, serviceName]);
 
-        const options = {
-          lat: userLocation.lat,
-          lng: userLocation.lng,
-          radius: searchRadius,
-          sortBy: sortBy,
-          limit: 50
-        };
+  const startBooking = useCallback((p) => { setSelected(null); setShowCompare(false); setBookingFor(p); }, []);
 
-        const response = await serviceAPI.getNearbyProviders(categoryId, options);
+  const toggleCompare = useCallback((p) => {
+    setCompare((prev) => (prev.some((x) => x._id === p._id) ? prev.filter((x) => x._id !== p._id) : prev.length >= MAX_COMPARE ? prev : [...prev, p]));
+  }, []);
 
-        if (response.success) {
-          setProviders(response.data?.providers || []);
-        } else {
-          console.error('API returned error:', response.message);
-          setProviders([]);
-        }
-      } catch (error) {
-        console.error('Error fetching nearby providers:', error);
-        setProviders([]);
-      } finally {
-        setLoading(false);
-      }
-    };
+  const pickCategory = (c) => setParams({ categoryId: c.id, serviceName: c.name });
+  const resolving = !categoryId && !!serviceName && categories.status === "loading";
 
-    // Add delay to prevent rate limiting
-    const timeoutId = setTimeout(fetchNearbyProviders, 150);
-    return () => clearTimeout(timeoutId);
-  }, [categoryId, sortBy, userLocation, searchRadius]);
-
-  const filteredProviders = useMemo(() => {
-    let filtered = providers;
-
-    if (searchQuery) {
-      filtered = filtered.filter(
-        (provider) =>
-          provider.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          provider.businessName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          provider.description?.toLowerCase().includes(searchQuery.toLowerCase())
-      );
-    }
-
-    return filtered;
-  }, [providers, searchQuery]);
-
-  const toggleFavorite = async (providerId, e) => {
-    if (e) {
-      e.stopPropagation(); // Prevent card click
-    }
-    
-    const isFavorite = favorites.has(providerId);
-    
-    try {
-      if (isFavorite) {
-        // Remove from favorites
-        const response = await serviceAPI.removeFavoriteProvider(providerId);
-        if (response.success) {
-          const newFavorites = new Set(favorites);
-          newFavorites.delete(providerId);
-          setFavorites(newFavorites);
-          toast.success('Removed from favorites');
-        }
-      } else {
-        // Add to favorites
-        const response = await serviceAPI.addFavoriteProvider(providerId);
-        if (response.success) {
-          const newFavorites = new Set(favorites);
-          newFavorites.add(providerId);
-          setFavorites(newFavorites);
-          toast.success('Added to favorites');
-        }
-      }
-    } catch (error) {
-      console.error('Error toggling favorite:', error);
-      if (error.response?.data?.message) {
-        toast.error(error.response.data.message);
-      } else {
-        toast.error('Failed to update favorites');
-      }
-    }
-  };
-
-  const handleBookService = (provider) => {
-    setSelectedProviderForBooking(provider);
-    setShowBookingModal(true);
-    setSelectedProvider(null);
-  };
-
-  const handleBookingSuccess = (bookingData) => {
-    console.log("Booking created:", bookingData);
-    setShowBookingModal(false);
-    setSelectedProviderForBooking(null);
-    // Toast is already shown in the BookingModal component
-  };
-
-  const ProviderProfile = ({ provider, onClose }) => {
-    const [profileData, setProfileData] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState('about');
-    const isFavorite = favorites.has(provider._id);
-
-    useEffect(() => {
-      const fetchProviderProfile = async () => {
-        try {
-          // Use the new full details API
-          const response = await serviceAPI.getProviderFullDetails(provider._id);
-          if (response.success) {
-            setProfileData(response.data);
-          } else {
-            // Fallback to basic provider data
-            setProfileData({ provider: provider });
-          }
-        } catch (error) {
-          console.error('Error fetching provider profile:', error);
-          setProfileData({ provider: provider });
-        } finally {
-          setLoading(false);
-        }
-      };
-      fetchProviderProfile();
-    }, [provider._id]);
-
-    if (loading) {
-      return (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-2 sm:p-4"
-          onClick={onClose}
-        >
-          <div className="bg-white rounded-xl p-8 flex items-center justify-center" style={{ backgroundColor: 'var(--card-bg)' }}>
-            <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2" style={{ borderColor: 'var(--accent-color)' }}></div>
-          </div>
-        </motion.div>
-      );
-    }
-
-    const profile = profileData?.provider || provider;
-    const services = profileData?.services;
-    const portfolio = profileData?.portfolio || [];
-    const schedule = profileData?.schedule;
-    const reviews = profileData?.reviews || { items: [], totalCount: 0 };
-
-    // Format day name helper
-    const formatDayName = (day) => day.charAt(0).toUpperCase() + day.slice(1);
-
-    // Render tab content
-    const renderTabContent = () => {
-      switch (activeTab) {
-        case 'about':
-          return (
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-color)" }}>
-                  About
-                </h3>
-                <p className="text-sm sm:text-base" style={{ color: "var(--text-color)", opacity: 0.8 }}>
-                  {profile.description || 'Professional service provider with years of experience.'}
-                </p>
-              </div>
-
-              {services && (
-                <div>
-                  <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-color)" }}>
-                    Services Offered
-                  </h3>
-                  <div className="flex flex-wrap gap-2">
-                    <span className="px-3 py-1 rounded-full text-sm font-medium" style={{ backgroundColor: "var(--accent-color)", color: "white" }}>
-                      {services.mainService}
-                    </span>
-                    {(services.subServices || []).map((subService, index) => (
-                      <span key={index} className="px-3 py-1 rounded-full text-sm font-medium" style={{ backgroundColor: "var(--accent-fade)", color: "var(--accent-dark)" }}>
-                        {subService}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="mt-3 text-sm" style={{ color: "var(--text-color)", opacity: 0.7 }}>
-                    <span className="font-medium">Pricing:</span> ₹{services.minPrice} - ₹{services.maxPrice} ({services.pricingType})
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-color)" }}>Languages</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {(profile.languages || ['English']).map((lang, index) => (
-                      <span key={index} className="px-3 py-1 rounded-full text-sm" style={{ backgroundColor: "var(--card-bg)", color: "var(--text-color)", border: "1px solid var(--border-color)" }}>
-                        {lang}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-color)" }}>Stats</h3>
-                  <div className="space-y-2 text-sm">
-                    <div className="flex justify-between" style={{ color: "var(--text-color)" }}>
-                      <span>Experience:</span>
-                      <span className="font-medium">{profile.experienceYears || 0} years</span>
-                    </div>
-                    <div className="flex justify-between" style={{ color: "var(--text-color)" }}>
-                      <span>Jobs Completed:</span>
-                      <span className="font-medium">{profile.totalJobsCompleted || 0}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-
-        case 'portfolio':
-          return (
-            <div>
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2" style={{ color: "var(--text-color)" }}>
-                <Image className="h-5 w-5" /> Portfolio ({(portfolio.length > 0 ? portfolio.length : (profile.businessImages || profile.images || []).length)})
-              </h3>
-              {portfolio.length > 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                  {portfolio.map((item, index) => (
-                    <div key={index} className="relative group rounded-xl overflow-hidden aspect-square" style={{ backgroundColor: "var(--card-bg)" }}>
-                      <img src={item.imageUrl} alt={item.caption || 'Portfolio image'} className="w-full h-full object-cover" />
-                      {item.caption && (
-                        <div className="absolute bottom-0 left-0 right-0 p-2 bg-black/60 text-white text-xs opacity-0 group-hover:opacity-100 transition-opacity">
-                          {item.caption}
-                        </div>
-                      )}
-                      <span className="absolute top-2 right-2 px-2 py-1 text-xs rounded-full bg-black/50 text-white capitalize">
-                        {item.category}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (profile.businessImages || profile.images || []).length > 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                  {(profile.businessImages || profile.images || []).map((item, index) => (
-                    <div key={index} className="relative group rounded-xl overflow-hidden aspect-square" style={{ backgroundColor: "var(--card-bg)" }}>
-                      <img src={item.url} alt={item.originalName || 'Business image'} className="w-full h-full object-cover" />
-                      <span className="absolute top-2 right-2 px-2 py-1 text-xs rounded-full bg-black/50 text-white">
-                        Business
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-8" style={{ color: "var(--text-color)", opacity: 0.6 }}>
-                  <Image className="h-12 w-12 mx-auto mb-2 opacity-30" />
-                  <p>No portfolio items yet</p>
-                </div>
-              )}
-            </div>
-          );
-
-        case 'schedule':
-          return (
-            <div>
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2" style={{ color: "var(--text-color)" }}>
-                <Calendar className="h-5 w-5" /> Availability
-              </h3>
-              {schedule ? (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap gap-4 mb-4">
-                    <div className="px-4 py-2 rounded-xl" style={{ backgroundColor: "var(--accent-fade)", color: "var(--accent-dark)" }}>
-                      <Clock className="h-4 w-4 inline mr-2" />
-                      Response: {schedule.responseTime}
-                    </div>
-                    <div className="px-4 py-2 rounded-xl" style={{ backgroundColor: "var(--card-bg)", border: "1px solid var(--border-color)" }}>
-                      <MapPin className="h-4 w-4 inline mr-2" />
-                      Service Area: {schedule.serviceAreaRadius}km radius
-                    </div>
-                    <div className={`px-4 py-2 rounded-xl ${schedule.isAvailable ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                      {schedule.isAvailable ? 'Currently Available' : 'Currently Busy'}
-                    </div>
-                  </div>
-                  <div className="rounded-xl overflow-hidden" style={{ border: "1px solid var(--border-color)" }}>
-                    {schedule.weeklySchedule && Object.entries(schedule.weeklySchedule).map(([day, info]) => (
-                      <div key={day} className="flex items-center justify-between px-4 py-3 border-b last:border-b-0" style={{ borderColor: "var(--border-color)", backgroundColor: info.isAvailable ? 'transparent' : 'var(--card-bg)' }}>
-                        <span className="font-medium" style={{ color: "var(--text-color)" }}>{formatDayName(day)}</span>
-                        {info.isAvailable ? (
-                          <span className="text-sm" style={{ color: "var(--accent-color)" }}>
-                            {info.startTime} - {info.endTime}
-                          </span>
-                        ) : (
-                          <span className="text-sm" style={{ color: "var(--text-color)", opacity: 0.5 }}>Closed</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-8" style={{ color: "var(--text-color)", opacity: 0.6 }}>
-                  <Calendar className="h-12 w-12 mx-auto mb-2 opacity-30" />
-                  <p>Schedule not available</p>
-                </div>
-              )}
-            </div>
-          );
-
-        case 'reviews':
-          return (
-            <div>
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2" style={{ color: "var(--text-color)" }}>
-                <MessageSquare className="h-5 w-5" /> Reviews ({reviews.totalCount})
-              </h3>
-              {reviews.items.length > 0 ? (
-                <div className="space-y-4">
-                  {reviews.items.map((review, index) => (
-                    <div key={index} className="p-4 rounded-xl" style={{ backgroundColor: "var(--card-bg)", border: "1px solid var(--border-color)" }}>
-                      <div className="flex items-start justify-between mb-2">
-                        <div>
-                          <span className="font-medium" style={{ color: "var(--text-color)" }}>{review.seekerName}</span>
-                          <div className="flex items-center gap-1 mt-1">
-                            {[...Array(5)].map((_, i) => (
-                              <Star key={i} className={`h-4 w-4 ${i < review.rating ? 'text-yellow-400 fill-current' : 'text-gray-300'}`} />
-                            ))}
-                          </div>
-                        </div>
-                        <span className="text-xs" style={{ color: "var(--text-color)", opacity: 0.6 }}>
-                          {new Date(review.createdAt).toLocaleDateString()}
-                        </span>
-                      </div>
-                      {review.reviewText && (
-                        <p className="text-sm mt-2" style={{ color: "var(--text-color)", opacity: 0.8 }}>{review.reviewText}</p>
-                      )}
-                      {review.providerReply && (
-                        <div className="mt-3 pl-4 border-l-2" style={{ borderColor: "var(--accent-color)" }}>
-                          <span className="text-xs font-medium" style={{ color: "var(--accent-color)" }}>Provider Reply:</span>
-                          <p className="text-sm mt-1" style={{ color: "var(--text-color)", opacity: 0.8 }}>{review.providerReply.text}</p>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-8" style={{ color: "var(--text-color)", opacity: 0.6 }}>
-                  <MessageSquare className="h-12 w-12 mx-auto mb-2 opacity-30" />
-                  <p>No reviews yet</p>
-                </div>
-              )}
-            </div>
-          );
-
-        default:
-          return null;
-      }
-    };
-
+  /* ---------- No category chosen yet ---------- */
+  if (!categoryId) {
     return (
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-2 sm:p-4"
-        onClick={onClose}
-      >
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          exit={{ scale: 0.9, opacity: 0 }}
-          className="rounded-xl sm:rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto"
-          style={{ backgroundColor: "var(--bg-color)", color: "var(--text-color)", border: "1px solid var(--border-color)" }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="relative p-4 sm:p-6 border-b" style={{ borderColor: "var(--border-color)" }}>
-            <button onClick={onClose} className="absolute left-4 sm:left-6 top-4 sm:top-6 p-2 rounded-full transition-colors" style={{ backgroundColor: "var(--card-bg)", color: "var(--text-color)" }}>
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
-            </button>
-            <div className="text-center px-12">
-              <div className="flex items-center justify-center gap-2 mb-1">
-                <h2 className="text-xl sm:text-2xl font-bold" style={{ color: "var(--text-color)" }}>
-                  {profile.businessName || profile.name}
-                </h2>
-                {profile.isVerified && (
-                  <Shield className="h-5 w-5 text-blue-500" />
-                )}
-              </div>
-              <div className="flex items-center justify-center gap-3 text-sm" style={{ color: "var(--text-color)", opacity: 0.7 }}>
-                <div className="flex items-center gap-1">
-                  <Star className="h-4 w-4 text-yellow-400 fill-current" />
-                  <span>{profile.rating?.average?.toFixed(1) || '0.0'}</span>
-                  <span>({profile.rating?.count || 0} reviews)</span>
-                </div>
-                <span>|</span>
-                <div className="flex items-center gap-1">
-                  <MapPin className="h-4 w-4" />
-                  <span>{profile.location?.city || profile.businessAddress?.city}</span>
-                </div>
-              </div>
-            </div>
+      <div className="container-page py-6 sm:py-10">
+        <PageHeader
+          title={serviceName ? `Results for "${serviceName}"` : "Explore providers"}
+          description="Choose a service to see verified providers near you."
+        />
+        {(resolving || categories.status === "loading") && (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-busy="true">
+            {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-20 w-full !rounded-card" />)}
           </div>
+        )}
+        {categories.status === "error" && (
+          <EmptyState icon={AlertCircle} title="Could not load services" description="Check your connection and try again." action={<Button onClick={loadCategories}>Retry</Button>} />
+        )}
+        {categories.status === "ready" && !resolved && (
+          <>
+            {serviceName && <p className="mb-4 text-ink-2">We could not match that search to a service. Pick one below.</p>}
+            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {categories.items.map((c) => {
+                const Icon = iconForCategory(`${c.id} ${c.name}`);
+                return (
+                  <li key={c.id}>
+                    <button type="button" onClick={() => pickCategory(c)} className="flex w-full items-center gap-3 rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-brand cursor-pointer">
+                      <span className="grid size-10 place-items-center rounded-control bg-brand-soft text-brand"><Icon size={20} aria-hidden="true" /></span>
+                      <span className="font-medium text-ink">{c.name}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
+    );
+  }
 
-          {/* Tabs */}
-          <div className="flex border-b overflow-x-auto" style={{ borderColor: "var(--border-color)" }}>
-            {[
-              { id: 'about', label: 'About', icon: <Award className="h-4 w-4" /> },
-              { id: 'portfolio', label: 'Portfolio', icon: <Image className="h-4 w-4" /> },
-              { id: 'schedule', label: 'Availability', icon: <Calendar className="h-4 w-4" /> },
-              { id: 'reviews', label: 'Reviews', icon: <MessageSquare className="h-4 w-4" /> }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 sm:px-6 py-3 text-sm font-medium transition-colors whitespace-nowrap ${activeTab === tab.id ? 'border-b-2' : ''}`}
-                style={{
-                  borderColor: activeTab === tab.id ? 'var(--accent-color)' : 'transparent',
-                  color: activeTab === tab.id ? 'var(--accent-color)' : 'var(--text-color)',
-                  opacity: activeTab === tab.id ? 1 : 0.7
-                }}
-              >
-                {tab.icon}
-                {tab.label}
+  /* ---------- Provider results ---------- */
+  const loading = providers.status === "loading" || providers.status === "idle";
+  const filtersPanel = (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Select label="Distance" value={radius} onChange={(e) => setRadius(Number(e.target.value))}>
+        {RADII.map((r) => <option key={r} value={r}>Within {r} km</option>)}
+      </Select>
+      <Select label="Minimum rating" value={minRating} onChange={(e) => setMinRating(Number(e.target.value))}>
+        <option value={0}>Any rating</option>
+        <option value={3}>3.0 and up</option>
+        <option value={4}>4.0 and up</option>
+        <option value={4.5}>4.5 and up</option>
+      </Select>
+      <Input label="Max starting price" type="number" inputMode="numeric" min="0" step="100" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" />
+      <fieldset className="flex flex-col justify-end gap-2 pb-1.5 text-sm text-ink-2">
+        <legend className="sr-only">Provider status</legend>
+        <label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" className="size-4" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} />Verified only</label>
+        <label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" className="size-4" checked={availableOnly} onChange={(e) => setAvailableOnly(e.target.checked)} />Available today</label>
+      </fieldset>
+    </div>
+  );
+
+  return (
+    <div className="container-page py-6 pb-28 sm:py-10 sm:pb-28">
+      <PageHeader
+        breadcrumb={<Link to="/user/services" className="hover:text-brand hover:underline">All services</Link>}
+        title={serviceName || "Service providers"}
+        description={
+          loading ? "Searching nearby providers..." : (
+            <><span className="tnum font-semibold text-ink">{q ? filtered.length : total}</span> provider{(q ? filtered.length : total) === 1 ? "" : "s"} within {radius} km{q && hasMore ? " (loaded so far)" : ""}</>
+          )
+        }
+        actions={
+          <div role="group" aria-label="Layout" className="flex rounded-control bg-surface-2 p-1">
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" onClick={() => setView(v.id)} aria-pressed={view === v.id}
+                className={cx("inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium transition-colors cursor-pointer", view === v.id ? "bg-surface text-brand shadow-xs" : "text-ink-3 hover:text-ink")}>
+                <v.Icon size={16} aria-hidden="true" />{v.label}
               </button>
             ))}
           </div>
+        }
+      />
 
-          {/* Tab Content */}
-          <div className="p-4 sm:p-6">
-            {renderTabContent()}
-          </div>
+      {locationError && (
+        <p role="status" className="mb-5 flex items-start gap-2 rounded-control bg-warning-soft px-4 py-3 text-sm text-warning">
+          <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{locationError}
+        </p>
+      )}
 
-          {/* Footer Actions */}
-          <div className="p-4 sm:p-6 border-t" style={{ borderColor: "var(--border-color)" }}>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button
-                className={`flex-1 py-3 rounded-xl font-semibold transition-colors text-sm sm:text-base ${activeBookingInCategory ? 'cursor-not-allowed opacity-70' : ''}`}
-                style={{ 
-                  background: activeBookingInCategory ? "var(--border-color)" : "var(--btn-bg)", 
-                  color: activeBookingInCategory ? "var(--text-color)" : "white" 
-                }}
-                onClick={() => !activeBookingInCategory && handleBookService(profile)}
-                disabled={activeBookingInCategory}
-              >
-                {activeBookingInCategory ? 'Pending Booking in Category' : 'Book Service'}
-              </button>
-              <div className="flex gap-3 justify-center sm:justify-start">
-                <button
-                  onClick={(e) => toggleFavorite(profile._id || profile.id, e)}
-                  className="p-3 rounded-xl transition-colors"
-                  style={{
-                    backgroundColor: isFavorite ? "var(--accent-fade)" : "var(--card-bg)",
-                    color: isFavorite ? "var(--accent-dark)" : "var(--text-color)",
-                    border: "1px solid var(--border-color)"
-                  }}
-                >
-                  <Heart className={`h-4 w-4 sm:h-5 sm:w-5 ${isFavorite ? "fill-current" : ""}`} />
-                </button>
-                <button className="p-3 rounded-xl transition-colors" style={{ backgroundColor: "var(--card-bg)", color: "var(--text-color)", border: "1px solid var(--border-color)" }}>
-                  <Share2 className="h-4 w-4 sm:h-5 sm:w-5" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-      </motion.div>
-    );
-  };
-
-  return (
-    <div
-      className="min-h-screen"
-      style={{
-        background: "var(--background)",
-        color: "var(--text-color)",
-      }}
-    >
-      <AnimatePresence>
-        {showBookingModal && selectedProviderForBooking && (
-          <BookingModal
-            provider={selectedProviderForBooking}
-            onClose={() => {
-              setShowBookingModal(false);
-              setSelectedProviderForBooking(null);
-            }}
-            onSuccess={handleBookingSuccess}
-          />
-        )}
-      </AnimatePresence>
-
-      <section
-        className="border-b sticky top-0 z-40 backdrop-blur-sm shadow-sm"
-        style={{
-          backgroundColor: "var(--overlay-bg)",
-          borderColor: "var(--border-color)",
-        }}
-      >
-        <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-6">
-          <div className="flex flex-col lg:flex-row gap-3 sm:gap-4 items-start lg:items-center">
-            <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 flex-1 w-full">
-              <div className="relative flex-1">
-                <Search
-                  className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 sm:h-5 sm:w-5"
-                  style={{ opacity: 0.7 }}
-                />
-                <input
-                  type="text"
-                  placeholder="Search for services or providers..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 sm:pl-10 pr-3 sm:pr-4 py-2 sm:py-3 rounded-xl focus:ring-2 focus:outline-none text-sm sm:text-base"
-                  style={{
-                    backgroundColor: "var(--card-bg)",
-                    color: "var(--text-color)",
-                    border: "1px solid var(--border-color)",
-                  }}
-                />
-              </div>
-              {/* Search Radius Selector */}
-              <div className="relative">
-                <MapPin
-                  className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 sm:h-5 sm:w-5"
-                  style={{ opacity: 0.7, color: 'var(--accent-color)' }}
-                />
-                <select
-                  value={searchRadius}
-                  onChange={(e) => setSearchRadius(parseInt(e.target.value))}
-                  className="w-full pl-9 sm:pl-10 pr-3 sm:pr-4 py-2 sm:py-3 rounded-xl focus:ring-2 focus:outline-none text-sm sm:text-base"
-                  style={{
-                    backgroundColor: "var(--card-bg)",
-                    color: "var(--text-color)",
-                    border: "1px solid var(--border-color)",
-                  }}
-                >
-                  <option value={5}>Within 5 km</option>
-                  <option value={10}>Within 10 km</option>
-                  <option value={15}>Within 15 km</option>
-                  <option value={25}>Within 25 km</option>
-                  <option value={50}>Within 50 km</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 sm:gap-3 w-full lg:w-auto">
-
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="px-3 sm:px-4 py-2 sm:py-3 rounded-xl focus:ring-2 focus:outline-none text-sm sm:text-base flex-1 sm:flex-none min-w-[140px]"
-                style={{
-                  backgroundColor: "var(--card-bg)",
-                  color: "var(--text-color)",
-                  border: "1px solid var(--border-color)",
-                }}
-              >
-                <option value="distance">Nearest First</option>
-                <option value="rating">Highest Rated</option>
-                <option value="reviews">Most Reviews</option>
-                <option value="experience">Most Experienced</option>
-                <option value="price-low">Price: Low to High</option>
-                <option value="price-high">Price: High to Low</option>
-              </select>
-
-              <div
-                className="flex rounded-xl overflow-hidden"
-                style={{
-                  border: "1px solid var(--border-color)",
-                }}
-              >
-                <button
-                  onClick={() => setViewMode("list")}
-                  className={`p-2 sm:p-3 transition-colors ${
-                    viewMode === "list" ? "text-white" : "hover:opacity-80"
-                  }`}
-                  style={{
-                    backgroundColor:
-                      viewMode === "list"
-                        ? "var(--accent-color)"
-                        : "var(--card-bg)",
-                    color: viewMode === "list" ? "white" : "var(--text-color)",
-                  }}
-                >
-                  <List className="h-4 w-4 sm:h-4 sm:w-4" />
-                </button>
-                <button
-                  onClick={() => setViewMode("map")}
-                  className={`p-2 sm:p-3 transition-colors ${
-                    viewMode === "map" ? "text-white" : "hover:opacity-80"
-                  }`}
-                  style={{
-                    backgroundColor:
-                      viewMode === "map"
-                        ? "var(--accent-color)"
-                        : "var(--card-bg)",
-                    color: viewMode === "map" ? "white" : "var(--text-color)",
-                  }}
-                >
-                  <Map className="h-4 w-4 sm:h-4 sm:w-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="py-6 sm:py-8 container mx-auto px-3 sm:px-4">
-        {/* Location Error Alert */}
-        {locationError && (
-          <div className="mb-4 p-3 rounded-xl flex items-center gap-2 text-sm" style={{ backgroundColor: 'rgba(251, 191, 36, 0.1)', border: '1px solid rgba(251, 191, 36, 0.3)', color: '#92400e' }}>
-            <AlertCircle className="h-4 w-4 flex-shrink-0" />
-            <span>{locationError}</span>
-          </div>
-        )}
-
-        <div className="mb-4 sm:mb-6">
-          <h1 className="text-2xl font-bold mb-2" style={{ color: "var(--text-color)" }}>
-            {serviceName || 'Service Providers'}
-          </h1>
-          <p className="text-sm sm:text-base" style={{ color: "var(--text-color)", opacity: 0.7 }}>
-            {loading ? 'Searching nearby providers...' : (
-              <>Found{" "}
-              <span
-                className="font-semibold"
-                style={{ color: "var(--accent-color)" }}
-              >
-                {filteredProviders.length}
-              </span>{" "}
-              service providers within {searchRadius}km
-              {userLocation && (
-                <span className="ml-2 text-xs px-2 py-1 rounded-full" style={{ backgroundColor: 'var(--accent-fade)', color: 'var(--accent-dark)' }}>
-                  <MapPin className="h-3 w-3 inline mr-1" />
-                  Using your location
-                </span>
-              )}</>
-            )}
-          </p>
+      <div className="mb-6 rounded-card border border-line bg-surface p-4 shadow-xs">
+        <div className="grid gap-3 sm:grid-cols-[2fr_1fr] lg:grid-cols-[2fr_1fr_1fr]">
+          <Input label="Search providers" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or keyword" iconLeft={<Search size={17} aria-hidden="true" />} />
+          <Select label="Sort by" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+            {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </Select>
+          <Select label="Service" wrapperClassName="sm:col-span-2 lg:col-span-1" value={categoryId} onChange={(e) => { const c = categories.items.find((x) => x.id === e.target.value); if (c) pickCategory(c); }}>
+            {!categories.items.some((c) => c.id === categoryId) && <option value={categoryId}>{serviceName || "Current service"}</option>}
+            {categories.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
         </div>
 
-        <AnimatePresence>
-          {loading ? (
-            <div className="flex justify-center items-center py-12">
-              <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
-            </div>
-          ) : viewMode === "list" ? (
-            <motion.div
-              key="list"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6"
-            >
-              {filteredProviders.map((provider) => {
-                const isFavorite = favorites.has(provider._id);
-                return (
-                  <motion.div
-                    key={provider._id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-xl sm:rounded-2xl shadow-lg hover:shadow-xl transition-all duration-300 border"
-                    style={{
-                      backgroundColor: "var(--card-bg)",
-                      borderColor: "var(--border-color)",
-                    }}
-                  >
-                    <div className="p-4 sm:p-6">
-                      <div className="flex flex-col sm:flex-row items-start justify-between gap-3 sm:gap-0 mb-3 sm:mb-4">
-                        <div className="space-y-1 sm:space-y-2">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3
-                              className="text-lg sm:text-xl font-semibold"
-                              style={{ color: "var(--text-color)" }}
-                            >
-                              {provider.businessName || provider.name}
-                            </h3>
-                            {provider.isVerified && (
-                              <span
-                                className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium"
-                                style={{
-                                  backgroundColor: "var(--accent-fade)",
-                                  color: "var(--accent-dark)",
-                                }}
-                              >
-                                <Shield className="h-3 w-3 mr-1" />
-                                Verified
-                              </span>
-                            )}
-                          </div>
-                          <p
-                            className="text-xs sm:text-sm"
-                            style={{ color: "var(--text-color)", opacity: 0.7 }}
-                          >
-                            {provider.experienceYears} years experience
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <div
-                            className="flex items-center gap-1 text-xs sm:text-sm font-semibold"
-                            style={{ color: "var(--text-color)" }}
-                          >
-                            <Star className="h-3 w-3 sm:h-4 sm:w-4 text-yellow-400 fill-current" />
-                            {provider.rating?.average || 0}
-                            <span style={{ opacity: 0.7 }}>
-                              ({provider.rating?.count || 0})
-                            </span>
-                          </div>
-                          <div
-                            className="flex items-center gap-1 text-xs sm:text-sm mt-1"
-                            style={{ color: "var(--text-color)", opacity: 0.7 }}
-                          >
-                            <MapPin className="h-3 w-3" />
-                            {provider.businessAddress?.city}
-                            {provider.distance && (
-                              <span className="ml-2 px-2 py-1 rounded-full bg-blue-100 text-blue-800 text-xs">
-                                {provider.distance < 1 ? `${Math.round(provider.distance * 1000)}m` : `${provider.distance.toFixed(1)}km`}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <p
-                        className="mb-3 sm:mb-4 line-clamp-2 text-sm sm:text-base"
-                        style={{ color: "var(--text-color)", opacity: 0.8 }}
-                      >
-                        {provider.description}
-                      </p>
-
-                      <div
-                        className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-0 pt-3 sm:pt-4 border-t"
-                        style={{ borderColor: "var(--border-color)" }}
-                      >
-                        <div
-                          className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs sm:text-sm"
-                          style={{ color: "var(--text-color)", opacity: 0.7 }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <IndianRupee className="h-3 w-3 sm:h-4 sm:w-4" />
-                            <span>{provider.serviceDetails?.minPrice || provider.startingPrice}</span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <Clock className="h-3 w-3 sm:h-4 sm:w-4" />
-                            <span>{provider.experienceYears} years exp</span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <Award className="h-3 w-3 sm:h-4 sm:w-4" />
-                            <span>{provider.totalJobsCompleted} jobs</span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2 self-end sm:self-auto">
-                          <button
-                            onClick={(e) => toggleFavorite(provider._id, e)}
-                            className="p-2 rounded-xl transition-colors"
-                            style={{
-                              backgroundColor: isFavorite
-                                ? "var(--accent-fade)"
-                                : "var(--card-bg)",
-                              color: isFavorite
-                                ? "var(--accent-dark)"
-                                : "var(--text-color)",
-                              border: "1px solid var(--border-color)",
-                            }}
-                          >
-                            <Heart
-                              className={`h-3 w-3 sm:h-4 sm:w-4 ${
-                                isFavorite ? "fill-current" : ""
-                              }`}
-                            />
-                          </button>
-                          <button
-                            onClick={() => setSelectedProvider(provider)}
-                            className="px-3 sm:px-4 py-2 rounded-xl font-medium transition-colors text-xs sm:text-sm"
-                            style={{
-                              backgroundColor: 'var(--card-bg)',
-                              color: 'var(--text-color)',
-                              border: '1px solid var(--border-color)'
-                            }}
-                          >
-                            View
-                          </button>
-                          <button
-                            onClick={() => !activeBookingInCategory && handleBookService(provider)}
-                            className={`px-3 sm:px-6 py-2 rounded-xl font-medium transition-colors text-xs sm:text-sm ${activeBookingInCategory ? 'cursor-not-allowed opacity-70' : ''}`}
-                            style={{
-                              background: activeBookingInCategory ? "var(--border-color)" : "var(--btn-bg)",
-                              color: activeBookingInCategory ? "var(--text-color)" : "white",
-                            }}
-                            disabled={activeBookingInCategory}
-                          >
-                            {activeBookingInCategory ? 'Pending' : 'Book Now'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </motion.div>
-          ) : (
-            <SimpleMapExplore 
-              providers={filteredProviders}
-              userLocation={userLocation}
-              onProviderClick={setSelectedProvider}
-            />
+        <button type="button" onClick={() => setShowFilters((s) => !s)} aria-expanded={showFilters} className="mt-3 inline-flex h-9 items-center gap-2 text-sm font-medium text-brand hover:underline lg:hidden cursor-pointer">
+          <SlidersHorizontal size={16} aria-hidden="true" />Filters{activeFilterCount > 0 && <Badge tone="brand" className="tnum">{activeFilterCount}</Badge>}
+        </button>
+        <div className={cx("mt-3 border-t border-line pt-3", showFilters ? "block" : "hidden lg:block")}>
+          {filtersPanel}
+          {(activeFilterCount > 0 || search) && (
+            <Button size="sm" variant="ghost" className="mt-2" onClick={resetFilters} iconLeft={<RotateCcw size={14} aria-hidden="true" />}>Reset filters</Button>
           )}
-        </AnimatePresence>
+        </div>
+      </div>
 
-        {filteredProviders.length === 0 && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="text-center py-8 sm:py-12"
-          >
-            <div className="text-4xl sm:text-6xl mb-3 sm:mb-4" style={{ opacity: 0.3 }}>
-              🔍
+      {loading && (
+        <div className="grid gap-4 md:grid-cols-2" aria-busy="true">
+          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-60 w-full !rounded-card" />)}
+        </div>
+      )}
+
+      {providers.status === "error" && (
+        <EmptyState icon={AlertCircle} title="We could not load providers" description="Something went wrong on our side or your connection dropped." action={<Button onClick={() => loadProviders(1)} iconLeft={<RotateCcw size={16} aria-hidden="true" />}>Retry</Button>} />
+      )}
+
+      {providers.status === "ready" && filtered.length === 0 && (
+        <EmptyState
+          icon={SearchX}
+          title="No providers found"
+          description={providers.items.length || filtersActive ? "Your filters hide every result. Loosen them to see more." : `Nobody is listed for this service within ${radius} km. Try a wider distance.`}
+          action={providers.items.length || filtersActive || q ? <Button variant="secondary" onClick={resetFilters}>Clear filters</Button> : radius < 50 ? <Button variant="secondary" onClick={() => setRadius(50)}>Search within 50 km</Button> : undefined}
+        />
+      )}
+
+      {providers.status === "ready" && filtered.length > 0 && view === "list" && (
+        <ul className="grid gap-4 md:grid-cols-2">
+          {filtered.map((p) => (
+            <li key={p._id}>
+              <ProviderCard
+                provider={p}
+                isFavorite={favorites.has(p._id)}
+                onToggleFavorite={toggleFavorite}
+                onView={openProfile}
+                onBook={startBooking}
+                bookDisabled={activeBookingInCategory}
+                compared={compare.some((x) => x._id === p._id)}
+                onToggleCompare={compare.length >= MAX_COMPARE && !compare.some((x) => x._id === p._id) ? undefined : toggleCompare}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {providers.status === "ready" && filtered.length > 0 && view === "map" && (
+        <div className="relative">
+          <Suspense fallback={<Skeleton className="h-[65vh] w-full !rounded-card" />}>
+            <ProviderMap className="h-[65vh] min-h-[22rem]" providers={filtered} userLocation={location} selectedId={mapPick?._id} onSelect={setMapPick} />
+          </Suspense>
+          {mapPick && (
+            <div className="absolute inset-x-3 bottom-3 z-[500] animate-pop">
+              <div className="relative">
+                <ProviderCard provider={mapPick} isFavorite={favorites.has(mapPick._id)} onToggleFavorite={toggleFavorite} onView={openProfile} onBook={startBooking} bookDisabled={activeBookingInCategory} />
+                <button type="button" onClick={() => setMapPick(null)} aria-label="Close provider preview" className="absolute right-12 top-3.5 grid size-8 place-items-center rounded-full text-ink-3 hover:bg-surface-2 cursor-pointer"><X size={16} aria-hidden="true" /></button>
+              </div>
             </div>
-            <h3
-              className="text-lg sm:text-xl font-semibold mb-2"
-              style={{ color: "var(--text-color)" }}
-            >
-              No providers found
-            </h3>
-            <p className="text-sm sm:text-base" style={{ color: "var(--text-color)", opacity: 0.7 }}>
-              Try adjusting your search criteria or location
-            </p>
-          </motion.div>
-        )}
-      </section>
+          )}
+        </div>
+      )}
 
-      <AnimatePresence>
-        {selectedProvider && (
-          <ProviderProfile
-            provider={selectedProvider}
-            onClose={() => setSelectedProvider(null)}
-          />
-        )}
-      </AnimatePresence>
+      {providers.status === "ready" && hasMore && (
+        <div className="mt-6 flex flex-col items-center gap-1">
+          <Button variant="secondary" loading={providers.loadingMore} onClick={() => loadProviders(providers.pagination.page + 1)}>Load more</Button>
+          <p className="tnum text-xs text-ink-3" aria-live="polite">Showing {providers.items.length} of {total}</p>
+        </div>
+      )}
+
+      {compare.length > 0 && (
+        <div className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3 shadow-lg md:bottom-5">
+          <p className="min-w-0 truncate text-sm text-ink-2">
+            <span className="tnum font-semibold text-ink">{compare.length}</span> of {MAX_COMPARE} selected
+          </p>
+          <div className="flex shrink-0 gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setCompare([])}>Clear</Button>
+            <Button size="sm" disabled={compare.length < 2} onClick={() => setShowCompare(true)} iconLeft={<GitCompareArrows size={15} aria-hidden="true" />}>Compare</Button>
+          </div>
+        </div>
+      )}
+
+      {selected && (
+        <ProviderProfileModal
+          provider={selected}
+          onClose={() => setSelected(null)}
+          onBook={startBooking}
+          isFavorite={favorites.has(selected._id)}
+          onToggleFavorite={toggleFavorite}
+          bookDisabled={activeBookingInCategory}
+        />
+      )}
+      {showCompare && compare.length > 1 && (
+        <CompareModal providers={compare} onClose={() => setShowCompare(false)} onRemove={toggleCompare} onView={(p) => { setShowCompare(false); openProfile(p); }} />
+      )}
+      {bookingFor && (
+        <BookingModal
+          provider={bookingFor}
+          onClose={() => setBookingFor(null)}
+          onSuccess={() => {
+            setBookingFor(null);
+            serviceAPI.getSeekerBookings().then((r) => r.success && setUserBookings(r.data.bookings || [])).catch(() => {});
+          }}
+        />
+      )}
     </div>
   );
 };

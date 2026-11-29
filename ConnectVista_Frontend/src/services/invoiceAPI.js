@@ -11,16 +11,6 @@ export const invoiceAPI = {
     }
   },
 
-  // Complete online payment (simulated)
-  completeOnlinePayment: async (invoiceId) => {
-    try {
-      const response = await API.post(`/invoices/complete-payment/${invoiceId}`);
-      return response.data;
-    } catch (error) {
-      throw error.response?.data || { message: 'Failed to complete payment' };
-    }
-  },
-
   // Get invoices for provider
   getProviderInvoices: async () => {
     try {
@@ -39,5 +29,16 @@ export const invoiceAPI = {
     } catch (error) {
       throw error.response?.data || { message: 'Failed to fetch invoices' };
     }
+  },
+
+  // Seeker pays an online invoice: create a Razorpay order (or settle immediately when nothing is left to pay)
+  createPaymentOrder: async (invoiceId) => {
+    const response = await API.post(`/invoices/${invoiceId}/pay/order`);
+    return response.data;
+  },
+
+  verifyPayment: async (invoiceId, { razorpayOrderId, razorpayPaymentId, razorpaySignature }) => {
+    const response = await API.post(`/invoices/${invoiceId}/pay/verify`, { razorpayOrderId, razorpayPaymentId, razorpaySignature });
+    return response.data;
   }
 };

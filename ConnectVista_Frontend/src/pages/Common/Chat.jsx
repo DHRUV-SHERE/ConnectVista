@@ -1,21 +1,116 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
-import { 
-  Send, Paperclip, MoreVertical, Search, ArrowLeft, 
-  User as UserIcon, Loader2, MessageSquare, Phone, Info
-} from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { Send, Search, ArrowLeft, MessageSquare, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import chatAPI from '../../services/chatService';
 import toast from 'react-hot-toast';
+import { Button, EmptyState, Skeleton, cx } from '../../components/ui';
+import ChatQuickReplies from '../../components/ServiceProvider/ChatQuickReplies';
+
+const formatTime = (dateString) => {
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const dayKey = (dateString) => {
+  const d = new Date(dateString);
+  return Number.isNaN(d.getTime()) ? 'unknown' : d.toDateString();
+};
+
+const dayLabel = (dateString) => {
+  const d = new Date(dateString);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+};
+
+// Get initials from name (e.g., "Dhruv Prashant Shere" -> "DPS")
+const getInitials = (name) => {
+  if (!name) return '?';
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase())
+    .join('')
+    .substring(0, 3);
+};
+
+const Avatar = ({ name, size = 'md' }) => (
+  <span
+    aria-hidden="true"
+    className={cx(
+      'grid shrink-0 place-items-center rounded-full bg-brand-soft font-semibold text-brand-ink',
+      size === 'md' ? 'size-11 text-sm' : 'size-10 text-sm'
+    )}
+  >
+    {getInitials(name)}
+  </span>
+);
+
+const ConversationItem = memo(function ConversationItem({ chat, active, onSelect }) {
+  const unread = chat.unreadCount > 0 && !active;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(chat)}
+        aria-current={active ? 'true' : undefined}
+        className={cx(
+          'flex w-full cursor-pointer items-center gap-3 border-b border-line px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand',
+          active ? 'bg-brand-soft' : 'hover:bg-surface-2'
+        )}
+      >
+        <Avatar name={chat.otherUser?.name} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className={cx('truncate text-ink', unread ? 'font-bold' : 'font-semibold')}>{chat.otherUser?.name}</span>
+            <span className="tnum shrink-0 text-xs text-ink-3">{formatTime(chat.lastMessageTime)}</span>
+          </span>
+          <span className="mt-0.5 flex items-center justify-between gap-2">
+            <span className={cx('truncate text-sm', unread ? 'font-medium text-ink' : 'text-ink-3')}>{chat.lastMessage}</span>
+            {unread && (
+              <span className="tnum grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-brand-solid px-1.5 text-xs font-semibold text-on-brand">
+                <span className="sr-only">Unread messages: </span>
+                {chat.unreadCount > 99 ? '99+' : chat.unreadCount}
+              </span>
+            )}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+});
+
+const MessageBubble = memo(function MessageBubble({ msg, isMine, seen }) {
+  return (
+    <div className={cx('flex', isMine ? 'justify-end' : 'justify-start')}>
+      <div
+        className={cx(
+          'max-w-[85%] rounded-2xl px-3.5 py-2 sm:max-w-[75%]',
+          isMine ? 'rounded-br-md bg-brand-solid text-on-brand' : 'rounded-bl-md border border-line bg-surface text-ink'
+        )}
+      >
+        <p className="whitespace-pre-wrap break-words text-[0.95rem] leading-snug">{msg.message}</p>
+        <span className={cx('tnum mt-1 block text-right text-[0.6875rem]', isMine ? 'text-on-brand/75' : 'text-ink-3')}>
+          {formatTime(msg.createdAt)}{isMine && seen ? ' · Seen' : ''}
+        </span>
+      </div>
+    </div>
+  );
+});
 
 const Chat = () => {
   const { bookingId: paramBookingId } = useParams();
-  const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { subscribe } = useSocket();
-  
+  const { subscribe, socket } = useSocket();
+
   const [conversations, setConversations] = useState([]);
   const [activeBookingId, setActiveBookingId] = useState(paramBookingId || null);
   const [messages, setMessages] = useState([]);
@@ -24,34 +119,47 @@ const Chat = () => {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [activeChat, setActiveChat] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  
+  const [listError, setListError] = useState(false);
+  const [messagesError, setMessagesError] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const [otherTyping, setOtherTyping] = useState(false);
+
+  const typingClearRef = useRef(null); // auto-clears the remote typing indicator
+  const typingEmitRef = useRef({ active: false, timer: null }); // local debounce for stop_typing
+  const activeIdRef = useRef(activeBookingId);
+  useEffect(() => { activeIdRef.current = activeBookingId; }, [activeBookingId]);
+
   const messagesEndRef = useRef(null);
-  
+  const textareaRef = useRef(null);
+
   // Scroll to bottom of messages
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   };
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages, otherTyping]);
 
   // Fetch all conversations
   const fetchConversations = async () => {
     try {
       setLoading(true);
+      setListError(false);
       const response = await chatAPI.getConversations();
       if (response.success) {
         setConversations(response.data);
-        
+
         // If we have a bookingId from params, find that conversation
         if (paramBookingId) {
-          const active = response.data.find(c => c.bookingId === paramBookingId);
+          const active = response.data.find((c) => c.bookingId === paramBookingId);
           if (active) setActiveChat(active);
         }
       }
     } catch (error) {
       console.error('Error fetching conversations:', error);
+      setListError(true);
       toast.error('Failed to load chats');
     } finally {
       setLoading(false);
@@ -62,12 +170,14 @@ const Chat = () => {
   const fetchMessages = async (bookingId) => {
     try {
       setMessagesLoading(true);
+      setMessagesError(false);
       const response = await chatAPI.getMessages(bookingId);
       if (response.success) {
         setMessages(response.data);
       }
     } catch (error) {
       console.error('Error fetching messages:', error);
+      setMessagesError(true);
       toast.error('Failed to load messages');
     } finally {
       setMessagesLoading(false);
@@ -84,12 +194,79 @@ const Chat = () => {
     }
   }, [activeBookingId]);
 
+  // Tell the server (and the other participant) that this chat has been read.
+  const markRead = useCallback((bookingId) => {
+    if (!bookingId) return;
+    if (socket?.connected) socket.emit('mark_read', { bookingId });
+    chatAPI.markRead(bookingId).catch(() => { /* non-critical */ });
+  }, [socket]);
+
+  // Opening a chat (or the socket coming up) marks it read.
+  useEffect(() => {
+    if (activeBookingId && !messagesLoading && !messagesError) markRead(activeBookingId);
+  }, [activeBookingId, messagesLoading, messagesError, markRead]);
+
+  // Typing indicator + read receipts from the other participant.
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onTyping = (d) => {
+      if (d?.bookingId !== activeIdRef.current || d?.userId === user?.id) return;
+      setOtherTyping(true);
+      clearTimeout(typingClearRef.current);
+      typingClearRef.current = setTimeout(() => setOtherTyping(false), 5000);
+    };
+    const onStop = (d) => {
+      if (d?.bookingId !== activeIdRef.current) return;
+      clearTimeout(typingClearRef.current);
+      setOtherTyping(false);
+    };
+    const onRead = (d) => {
+      if (d?.bookingId !== activeIdRef.current || d?.readerId === user?.id) return;
+      setMessages((prev) => prev.map((m) => (m.isRead ? m : { ...m, isRead: true, readAt: d.readAt })));
+    };
+    socket.on('typing', onTyping);
+    socket.on('stop_typing', onStop);
+    socket.on('messages_read', onRead);
+    return () => {
+      socket.off('typing', onTyping);
+      socket.off('stop_typing', onStop);
+      socket.off('messages_read', onRead);
+      clearTimeout(typingClearRef.current);
+    };
+  }, [socket, user?.id]);
+
+  useEffect(() => { setOtherTyping(false); }, [activeBookingId]);
+
+  // Debounced local typing: emit once when typing starts, stop_typing after 2s of silence.
+  const stopTyping = useCallback(() => {
+    const t = typingEmitRef.current;
+    clearTimeout(t.timer);
+    if (t.active && socket?.connected && activeIdRef.current) socket.emit('stop_typing', { bookingId: activeIdRef.current });
+    t.active = false;
+  }, [socket]);
+
+  const notifyTyping = useCallback(() => {
+    const t = typingEmitRef.current;
+    if (!socket?.connected || !activeIdRef.current) return;
+    if (!t.active) {
+      socket.emit('typing', { bookingId: activeIdRef.current });
+      t.active = true;
+    }
+    clearTimeout(t.timer);
+    t.timer = setTimeout(stopTyping, 2000);
+  }, [socket, stopTyping]);
+
+  // stop typing when switching chat / leaving
+  useEffect(() => () => stopTyping(), [activeBookingId, stopTyping]);
+
   // Subscribe to real-time messages
   useEffect(() => {
     const unsubscribe = subscribe('chat:message', (data) => {
       // If message is for the currently open chat, add it to messages
       if (data.bookingId === activeBookingId) {
-        setMessages(prev => [...prev, data.message]);
+        setMessages((prev) => [...prev, data.message]);
+        setOtherTyping(false);
+        markRead(activeBookingId);
       } else {
         // Otherwise, update conversations list to show new message/unread
         fetchConversations();
@@ -98,220 +275,278 @@ const Chat = () => {
     });
 
     return () => unsubscribe();
-  }, [subscribe, activeBookingId]);
+  }, [subscribe, activeBookingId, markRead]);
 
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!newMessage.trim() || !activeBookingId) return;
+  // Grow the composer with its content
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [newMessage, activeBookingId]);
+
+  const sendCurrent = async () => {
+    if (!newMessage.trim() || !activeBookingId || sending) return;
 
     const messageContent = newMessage.trim();
+    stopTyping();
     setNewMessage('');
+    setSending(true);
 
     try {
       const response = await chatAPI.sendMessage({
         bookingId: activeBookingId,
-        message: messageContent
+        message: messageContent,
       });
 
       if (response.success) {
-        setMessages(prev => [...prev, response.data]);
+        setMessages((prev) => [...prev, response.data]);
         // Update last message in conversations list
-        setConversations(prev => prev.map(c => 
-          c.bookingId === activeBookingId 
-            ? { ...c, lastMessage: messageContent, lastMessageTime: new Date().toISOString() }
-            : c
-        ));
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.bookingId === activeBookingId
+              ? { ...c, lastMessage: messageContent, lastMessageTime: new Date().toISOString() }
+              : c
+          )
+        );
       }
     } catch (error) {
       console.error('Error sending message:', error);
       toast.error('Failed to send message');
       setNewMessage(messageContent); // Restore message
+    } finally {
+      setSending(false);
     }
   };
 
-  const handleSelectChat = (chat) => {
-    setActiveBookingId(chat.bookingId);
-    setActiveChat(chat);
-    // Navigate with the correct role prefix
-    const rolePrefix = user?.role === 'provider' ? 'service-provider' : user?.role === 'admin' ? 'admin' : 'user';
-    navigate(`/${rolePrefix}/chat/${chat.bookingId}`);
+  const handleSendMessage = (e) => {
+    e.preventDefault();
+    sendCurrent();
   };
 
-  const filteredConversations = conversations.filter(c => 
-    c.otherUser.name.toLowerCase().includes(searchQuery.toLowerCase())
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      sendCurrent();
+    }
+  };
+
+  const handleSelectChat = useCallback(
+    (chat) => {
+      setActiveBookingId(chat.bookingId);
+      setActiveChat(chat);
+      setConversations((prev) => prev.map((c) => (c.bookingId === chat.bookingId ? { ...c, unreadCount: 0 } : c)));
+      // Navigate with the correct role prefix
+      const rolePrefix = user?.role === 'provider' ? 'service-provider' : user?.role === 'admin' ? 'admin' : 'user';
+      navigate(`/${rolePrefix}/chat/${chat.bookingId}`);
+    },
+    [user?.role, navigate]
   );
 
-  const formatTime = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
+  const filteredConversations = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    return conversations.filter((c) => (c.otherUser?.name || '').toLowerCase().includes(q));
+  }, [conversations, searchQuery]);
 
-  // Get initials from name (e.g., "Dhruv Prashant Shere" -> "DPS")
-  const getInitials = (name) => {
-    if (!name) return '?';
-    return name
-      .split(' ')
-      .map(word => word.charAt(0).toUpperCase())
-      .join('')
-      .substring(0, 3); // Limit to 3 characters
-  };
+  const myId = user?.id;
+  const timeline = useMemo(() => {
+    const out = [];
+    let last = null;
+    messages.forEach((msg, idx) => {
+      const key = dayKey(msg.createdAt);
+      if (key !== last) {
+        out.push({ type: 'day', id: `day-${key}-${idx}`, label: dayLabel(msg.createdAt) });
+        last = key;
+      }
+      const isMine = msg.senderId?._id === myId || msg.senderId === myId;
+      out.push({ type: 'msg', id: msg._id || `m-${idx}`, msg, isMine });
+    });
+    return out;
+  }, [messages, myId]);
+
+  const lastMineId = useMemo(() => {
+    for (let i = timeline.length - 1; i >= 0; i -= 1) if (timeline[i].type === 'msg' && timeline[i].isMine) return timeline[i].id;
+    return null;
+  }, [timeline]);
+
+  const isProvider = user?.role === 'provider';
+  const hasActive = Boolean(activeBookingId);
+
+  const pickReply = useCallback((text) => {
+    setNewMessage((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
+    textareaRef.current?.focus();
+  }, []);
 
   return (
-    <div className="flex h-[calc(100vh-80px)] bg-gray-50 overflow-hidden" style={{ backgroundColor: 'var(--bg-color)' }}>
-      {/* Sidebar - Chat List */}
-      <div className={`w-full md:w-80 lg:w-96 border-r flex flex-col bg-white ${activeBookingId ? 'hidden md:flex' : 'flex'}`} style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)' }}>
-        <div className="p-4 border-bottom" style={{ borderColor: 'var(--border-color)' }}>
-          <h2 className="text-xl font-bold mb-4" style={{ color: 'var(--text-color)' }}>Messages</h2>
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
-            <input 
-              type="text" 
-              placeholder="Search conversations..."
-              className="w-full pl-10 pr-4 py-2 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              style={{ backgroundColor: 'var(--bg-color)', color: 'var(--text-color)', border: '1px solid var(--border-color)' }}
+    <div className="flex h-[calc(100dvh-8rem)] min-h-[30rem] overflow-hidden rounded-card border border-line bg-surface">
+      {/* Conversation list */}
+      <section
+        aria-label="Conversations"
+        className={cx('w-full flex-col border-r border-line md:flex md:w-80 lg:w-96', hasActive ? 'hidden' : 'flex')}
+      >
+        <div className="border-b border-line p-4">
+          <h1 className="font-display text-h3 font-bold text-ink">Messages</h1>
+          <div className="relative mt-3">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+            <input
+              type="search"
+              aria-label="Search conversations"
+              placeholder="Search conversations"
+              className="h-10 w-full rounded-control border border-line-strong bg-surface pl-9 pr-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/20"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
         </div>
-        
-        <div className="flex-1 overflow-y-auto">
-          {loading ? (
-            <div className="flex justify-center p-8">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
-            </div>
-          ) : filteredConversations.length === 0 ? (
-            <div className="p-8 text-center text-gray-500">
-              <MessageSquare className="h-12 w-12 mx-auto mb-4 opacity-20" />
-              <p>No conversations found</p>
-            </div>
-          ) : (
-            filteredConversations.map((chat) => (
-              <div 
-                key={chat.bookingId}
-                onClick={() => handleSelectChat(chat)}
-                className={`p-4 flex gap-3 cursor-pointer hover:bg-gray-50 transition-colors ${activeBookingId === chat.bookingId ? 'bg-blue-50 hover:bg-blue-50' : ''}`}
-                style={{ 
-                  backgroundColor: activeBookingId === chat.bookingId ? 'var(--accent-fade)' : 'transparent',
-                  borderBottom: '1px solid var(--border-color)'
-                }}
-              >
-                <div className="relative h-12 w-12 flex-shrink-0 rounded-full flex items-center justify-center font-bold text-lg"
-                  style={{
-                    backgroundColor: 'var(--accent-color)',
-                    color: 'white'
-                  }}
-                >
-                  {getInitials(chat.otherUser.name)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex justify-between items-start mb-1">
-                    <h4 className="font-semibold truncate" style={{ color: 'var(--text-color)' }}>{chat.otherUser.name}</h4>
-                    <span className="text-xs text-gray-500">{formatTime(chat.lastMessageTime)}</span>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {loading && conversations.length === 0 ? (
+            <div className="space-y-4 p-4" role="status" aria-live="polite">
+              <span className="sr-only">Loading conversations</span>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Skeleton circle className="size-11 shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-3.5 w-1/2" />
+                    <Skeleton className="h-3 w-4/5" />
                   </div>
-                  <p className="text-sm text-gray-500 truncate">{chat.lastMessage}</p>
                 </div>
-              </div>
-            ))
+              ))}
+            </div>
+          ) : listError && conversations.length === 0 ? (
+            <EmptyState
+              className="m-4 border-0"
+              icon={AlertCircle}
+              title="Could not load chats"
+              description="Check your connection and try again."
+              action={<Button variant="secondary" onClick={fetchConversations}>Retry</Button>}
+            />
+          ) : filteredConversations.length === 0 ? (
+            <EmptyState
+              className="m-4 border-0"
+              icon={MessageSquare}
+              title={searchQuery ? 'No matches' : 'No conversations yet'}
+              description={searchQuery ? 'Try a different name.' : 'Chats appear here once you have a booking.'}
+            />
+          ) : (
+            <ul>
+              {filteredConversations.map((chat) => (
+                <ConversationItem key={chat.bookingId} chat={chat} active={activeBookingId === chat.bookingId} onSelect={handleSelectChat} />
+              ))}
+            </ul>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Main Chat Area */}
-      <div className={`flex-1 flex flex-col bg-white ${!activeBookingId ? 'hidden md:flex' : 'flex'}`} style={{ backgroundColor: 'var(--card-bg)' }}>
+      {/* Thread */}
+      <section aria-label="Conversation" className={cx('min-w-0 flex-1 flex-col bg-bg md:flex', hasActive ? 'flex' : 'hidden')}>
         {activeChat ? (
           <>
-            {/* Chat Header */}
-            <div className="p-4 border-b flex items-center justify-between" style={{ borderColor: 'var(--border-color)' }}>
-              <div className="flex items-center gap-3">
-                <button onClick={() => setActiveBookingId(null)} className="md:hidden p-2 hover:bg-gray-100 rounded-full">
-                  <ArrowLeft className="h-5 w-5" style={{ color: 'var(--text-color)' }} />
-                </button>
-                <div className="h-10 w-10 rounded-full flex items-center justify-center overflow-hidden font-bold"
-                  style={{
-                    backgroundColor: 'var(--accent-color)',
-                    color: 'white'
-                  }}
-                >
-                  {getInitials(activeChat.otherUser.name)}
-                </div>
-                <div>
-                  <h3 className="font-bold text-lg" style={{ color: 'var(--text-color)' }}>{activeChat.otherUser.name}</h3>
-                  <p className="text-xs text-green-500">Active Booking: {activeChat.bookingId.slice(-6).toUpperCase()}</p>
-                </div>
+            <header className="flex items-center gap-3 border-b border-line bg-surface px-3 py-3 sm:px-4">
+              <button
+                type="button"
+                onClick={() => setActiveBookingId(null)}
+                aria-label="Back to conversations"
+                className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-ink-2 hover:bg-surface-2 md:hidden"
+              >
+                <ArrowLeft size={20} aria-hidden="true" />
+              </button>
+              <Avatar name={activeChat.otherUser?.name} size="sm" />
+              <div className="min-w-0">
+                <h2 className="truncate font-semibold text-ink">{activeChat.otherUser?.name}</h2>
+                <p className="tnum truncate text-xs text-ink-3">Booking {activeChat.bookingId.slice(-6).toUpperCase()}</p>
               </div>
-              <div className="flex items-center gap-2">
-                <button className="p-2 hover:bg-gray-100 rounded-full" style={{ color: 'var(--text-color)' }}>
-                  <Phone className="h-5 w-5" />
-                </button>
-                <button className="p-2 hover:bg-gray-100 rounded-full" style={{ color: 'var(--text-color)' }}>
-                  <Info className="h-5 w-5" />
-                </button>
-              </div>
-            </div>
+            </header>
 
-            {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50" style={{ backgroundColor: 'var(--bg-color)' }}>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5" role="log" aria-live="polite" aria-label="Messages">
               {messagesLoading ? (
-                <div className="flex justify-center p-8">
-                  <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+                <div className="space-y-4" role="status">
+                  <span className="sr-only">Loading messages</span>
+                  <Skeleton className="h-12 w-3/5 rounded-2xl" />
+                  <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
+                  <Skeleton className="h-16 w-2/3 rounded-2xl" />
+                  <Skeleton className="ml-auto h-10 w-2/5 rounded-2xl" />
                 </div>
-              ) : messages.map((msg, idx) => {
-                const isMine = msg.senderId._id === user.id || msg.senderId === user.id;
-                return (
-                  <div key={msg._id || idx} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[75%] rounded-2xl px-4 py-2 ${isMine ? 'bg-blue-600 text-white rounded-br-none' : 'bg-white rounded-bl-none shadow-sm'}`} 
-                         style={{ 
-                           backgroundColor: isMine ? 'var(--accent-color)' : 'var(--card-bg)',
-                           color: isMine ? '#fff' : 'var(--text-color)',
-                           border: isMine ? 'none' : '1px solid var(--border-color)'
-                         }}>
-                      <p className="text-sm whitespace-pre-wrap">{msg.message}</p>
-                      <span className={`text-[10px] mt-1 block ${isMine ? 'text-blue-100' : 'text-gray-400'}`}>
-                        {formatTime(msg.createdAt)}
-                      </span>
-                    </div>
+              ) : messagesError ? (
+                <EmptyState
+                  icon={AlertCircle}
+                  title="Could not load messages"
+                  description="Something went wrong while loading this conversation."
+                  action={<Button variant="secondary" onClick={() => fetchMessages(activeBookingId)}>Retry</Button>}
+                />
+              ) : timeline.length === 0 ? (
+                <div className="grid h-full place-items-center text-center">
+                  <div>
+                    <span className="mx-auto grid size-14 place-items-center rounded-full bg-brand-soft text-brand">
+                      <MessageSquare size={26} aria-hidden="true" />
+                    </span>
+                    <p className="mt-4 font-semibold text-ink">No messages yet</p>
+                    <p className="mt-1 text-sm text-ink-2">Say hello to start the conversation.</p>
                   </div>
-                );
-              })}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {timeline.map((item) =>
+                    item.type === 'day' ? (
+                      <div key={item.id} className="flex justify-center py-2">
+                        <span className="rounded-full bg-surface-2 px-3 py-1 text-xs font-medium text-ink-3">{item.label}</span>
+                      </div>
+                    ) : (
+                      <MessageBubble key={item.id} msg={item.msg} isMine={item.isMine} seen={item.id === lastMineId && Boolean(item.msg.isRead)} />
+                    )
+                  )}
+                </div>
+              )}
+              {otherTyping && (
+                <p className="mt-2 flex items-center gap-1.5 text-sm text-ink-3" role="status" aria-live="polite">
+                  <span className="flex gap-0.5" aria-hidden="true">
+                    {[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-pulse rounded-full bg-ink-3" style={{ animationDelay: `${i * 150}ms` }} />)}
+                  </span>
+                  {activeChat?.otherUser?.name || 'They'} is typing
+                </p>
+              )}
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Input Area */}
-            <div className="p-4 border-t" style={{ borderColor: 'var(--border-color)' }}>
-              <form onSubmit={handleSendMessage} className="flex items-center gap-2">
-                <button type="button" className="p-2 hover:bg-gray-100 rounded-full text-gray-500">
-                  <Paperclip className="h-5 w-5" />
-                </button>
-                <input 
-                  type="text" 
-                  placeholder="Type a message..."
-                  className="flex-1 py-3 px-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  style={{ backgroundColor: 'var(--bg-color)', color: 'var(--text-color)', border: '1px solid var(--border-color)' }}
+            <div className="bg-surface">
+              {isProvider && <ChatQuickReplies onPick={pickReply} disabled={sending} />}
+              <form onSubmit={handleSendMessage} className="flex items-end gap-2 border-t border-line p-3 sm:p-4">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  aria-label="Message"
+                  placeholder="Type a message"
+                  className="max-h-36 min-h-11 flex-1 resize-none rounded-control border border-line-strong bg-surface px-3.5 py-2.5 text-[0.95rem] text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/20"
                   value={newMessage}
-                  onChange={(e) => setNewMessage(e.target.value)}
+                  onChange={(e) => { setNewMessage(e.target.value); if (e.target.value.trim()) notifyTyping(); else stopTyping(); }}
+                  onKeyDown={handleKeyDown}
                 />
-                <button 
-                  type="submit"
-                  disabled={!newMessage.trim()}
-                  className="p-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 transition-colors"
-                  style={{ backgroundColor: 'var(--accent-color)' }}
-                >
-                  <Send className="h-5 w-5" />
-                </button>
+                <Button type="submit" loading={sending} disabled={!newMessage.trim()} aria-label="Send message" className="size-11 shrink-0 !px-0">
+                  <Send size={18} aria-hidden="true" />
+                </Button>
               </form>
+              <p className="hidden px-4 pb-2 text-xs text-ink-3 sm:block">Enter to send, Shift+Enter for a new line</p>
             </div>
           </>
+        ) : hasActive && loading ? (
+          <div className="space-y-4 p-5" role="status">
+            <span className="sr-only">Loading conversation</span>
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-3/5 rounded-2xl" />
+            <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
+          </div>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" style={{ color: 'var(--text-color)', opacity: 0.5 }}>
-            <div className="h-24 w-24 bg-gray-100 rounded-full flex items-center justify-center mb-6" style={{ backgroundColor: 'var(--bg-color)' }}>
-              <MessageSquare className="h-12 w-12 text-gray-400" />
+          <div className="grid flex-1 place-items-center p-8 text-center">
+            <div>
+              <span className="mx-auto grid size-16 place-items-center rounded-full bg-brand-soft text-brand">
+                <MessageSquare size={28} aria-hidden="true" />
+              </span>
+              <h2 className="mt-5 text-h3 font-semibold text-ink">Select a conversation</h2>
+              <p className="mx-auto mt-1.5 max-w-xs text-sm text-ink-2">Choose a chat from the list to message your provider or customer.</p>
             </div>
-            <h3 className="text-xl font-bold mb-2">Select a conversation</h3>
-            <p className="max-w-xs">Choose a chat from the sidebar to start messaging with your provider or customer.</p>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

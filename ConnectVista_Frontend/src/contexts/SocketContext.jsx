@@ -2,10 +2,12 @@ import { createContext, useContext, useEffect, useState, useCallback, useRef } f
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { notificationAPI } from '../services/notificationAPI';
+import { API_ORIGIN, getToken } from '../services/api';
 
 const SocketContext = createContext(null);
 
-const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+// socket.io must connect to the server ORIGIN; VITE_API_URL ends in /api and would be read as a namespace.
+const SOCKET_URL = API_ORIGIN;
 
 export const SocketProvider = ({ children }) => {
   const { user, isAuthenticated } = useAuth();
@@ -36,17 +38,18 @@ export const SocketProvider = ({ children }) => {
     }
 
     // Get token from localStorage
-    const token = localStorage.getItem('token');
+    const token = getToken();
     if (!token) {
       return;
     }
 
     // Create socket connection
     const socket = io(SOCKET_URL, {
-      auth: { token },
+      // function form: fresh token is read on every (re)connect attempt
+      auth: (cb) => cb({ token: getToken() }),
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: 5,
+      reconnectionAttempts: 10,
       reconnectionDelay: 1000,
     });
 
@@ -64,6 +67,7 @@ export const SocketProvider = ({ children }) => {
     });
 
     socket.on('connect_error', (error) => {
+      // auth failure: try to pick up a refreshed token on the next retry (handled by auth callback)
       console.error('Socket connection error:', error.message);
       setIsConnected(false);
     });
@@ -87,6 +91,14 @@ export const SocketProvider = ({ children }) => {
     socket.on('booking:cancelled', (data) => {
       console.log('Booking cancelled:', data);
       handleNewNotification(data.notification, 'booking:cancelled');
+    });
+
+    // Lifecycle events: forwarded to subscribers only. The matching in-app
+    // notification arrives separately via 'notification:new', so counts stay correct.
+    ['booking:rescheduled', 'booking:reschedule-accepted', 'booking:reschedule-rejected', 'booking:started'].forEach((evt) => {
+      socket.on(evt, (data) => {
+        listenersRef.current.get(evt)?.forEach((cb) => cb(data?.notification || data));
+      });
     });
 
     // General notification event

@@ -1,487 +1,165 @@
-"use client";
-import { useState, useEffect, useCallback } from "react";
-import { motion } from "framer-motion";
-import { Bell, MessageSquare, Calendar, Star, CheckCircle, XCircle, Filter, Loader2, RefreshCw, DollarSign, Shield } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertCircle, Bell, BellOff, Calendar, CheckCheck, ChevronLeft, ChevronRight, CircleDollarSign, Megaphone, ShieldCheck, Star, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
 import { useSocket } from "../../contexts/SocketContext";
+import { Button, EmptyState, PageHeader, Skeleton, Tabs, cx } from "../../components/ui";
+
+const TABS = [
+  { id: "all", label: "All" },
+  { id: "booking", label: "Bookings" },
+  { id: "payment", label: "Payments" },
+  { id: "review", label: "Reviews" },
+  { id: "system", label: "System" },
+];
+const ICONS = { booking: Calendar, payment: CircleDollarSign, verification: ShieldCheck, review: Star, promotion: Megaphone, system: Bell };
+
+const timeAgo = (d) => {
+  const s = Math.floor((Date.now() - new Date(d)) / 1000);
+  if (s < 60) return "Just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 604800) return `${Math.floor(s / 86400)} d ago`;
+  return new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+};
 
 const UserNotifications = () => {
   const [filter, setFilter] = useState("all");
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState(null);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const { subscribe, setInitialUnreadCount } = useSocket();
+  const [state, setState] = useState({ status: "loading", items: [], pagination: null });
+  const { subscribe, unreadCount, setInitialUnreadCount, updateUnreadCount } = useSocket();
 
-  // Get icon for notification category
-  const getCategoryIcon = (category, type) => {
-    const iconClass = "h-5 w-5";
-    const iconStyle = { color: "var(--accent-color)" };
-
-    switch (category) {
-      case 'booking':
-        return <Calendar className={iconClass} style={iconStyle} />;
-      case 'payment':
-        return <DollarSign className={iconClass} style={iconStyle} />;
-      case 'verification':
-        return <Shield className={iconClass} style={iconStyle} />;
-      case 'review':
-        return <Star className={iconClass} style={iconStyle} />;
-      case 'system':
-      default:
-        if (type === 'success') return <CheckCircle className={iconClass} style={{ color: '#10b981' }} />;
-        if (type === 'error') return <XCircle className={iconClass} style={{ color: '#ef4444' }} />;
-        return <Bell className={iconClass} style={iconStyle} />;
-    }
-  };
-
-  // Fetch notifications
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotifications = useCallback(async (silent = false) => {
+    if (!silent) setState((s) => ({ ...s, status: "loading" }));
     try {
-      setLoading(true);
-      const response = await serviceAPI.getNotifications({
-        page,
-        limit: 20,
-        category: filter === 'all' ? undefined : filter
-      });
-
-      if (response.success) {
-        setNotifications(response.data.notifications || []);
-        setPagination(response.data.pagination);
-      }
-    } catch (error) {
-      console.error("Error fetching notifications:", error);
-      toast.error("Failed to load notifications");
-    } finally {
-      setLoading(false);
+      const res = await serviceAPI.getNotifications({ page, limit: 20, category: filter === "all" ? undefined : filter, isRead: unreadOnly ? false : undefined });
+      if (!res.success) throw new Error(res.message);
+      setState({ status: "ready", items: res.data.notifications || [], pagination: res.data.pagination });
+    } catch (e) {
+      console.error("Error fetching notifications:", e);
+      setState((s) => (silent ? s : { status: "error", items: [], pagination: null }));
     }
-  }, [page, filter]);
+  }, [page, filter, unreadOnly]);
 
-  // Fetch unread count
-  const fetchUnreadCount = useCallback(async () => {
-    try {
-      const response = await serviceAPI.getUnreadCount();
-      if (response.success) {
-        setUnreadCount(response.data.count);
-        setInitialUnreadCount(response.data.count);
-      }
-    } catch (error) {
-      console.error("Error fetching unread count:", error);
-    }
+  useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
+
+  useEffect(() => {
+    serviceAPI.getUnreadCount().then((r) => r.success && setInitialUnreadCount(r.data.unreadCount)).catch(() => {});
   }, [setInitialUnreadCount]);
 
-  // Initial fetch
   useEffect(() => {
-    fetchNotifications();
-    fetchUnreadCount();
-  }, [fetchNotifications, fetchUnreadCount]);
-
-  // Auto mark all notifications as read when page is viewed
-  useEffect(() => {
-    const markAllNotificationsAsRead = async () => {
-      try {
-        const response = await serviceAPI.markAllNotificationsAsRead();
-        if (response.success) {
-          setNotifications(prev =>
-            prev.map(n => ({ ...n, isRead: true, readAt: new Date() }))
-          );
-          setUnreadCount(0);
-        }
-      } catch (error) {
-        console.error("Error auto-marking notifications as read:", error);
-      }
-    };
-
-    // Mark all as read only if there are unread notifications
-    if (unreadCount > 0) {
-      markAllNotificationsAsRead();
-    }
-  }, []);
-
-  // Subscribe to real-time events
-  useEffect(() => {
-    const unsubscribe = subscribe('all', (event) => {
-      // Refresh notifications when any booking event occurs
-      fetchNotifications();
-      fetchUnreadCount();
+    const off = subscribe("all", () => {
+      fetchNotifications(true);
+      serviceAPI.getUnreadCount().then((r) => r.success && updateUnreadCount(r.data.unreadCount)).catch(() => {});
     });
+    return () => off();
+  }, [subscribe, fetchNotifications, updateUnreadCount]);
 
-    return () => unsubscribe();
-  }, [subscribe, fetchNotifications, fetchUnreadCount]);
-
-  // Mark as read
-  const markAsRead = async (id) => {
+  const markRead = async (n) => {
+    if (n.isRead) return;
     try {
-      const response = await serviceAPI.markNotificationAsRead(id);
-      if (response.success) {
-        setNotifications(prev =>
-          prev.map(n => n._id === id ? { ...n, isRead: true, readAt: new Date() } : n)
-        );
-        setUnreadCount(prev => Math.max(0, prev - 1));
+      const res = await serviceAPI.markNotificationAsRead(n._id);
+      if (res.success) {
+        setState((s) => ({ ...s, items: s.items.map((x) => (x._id === n._id ? { ...x, isRead: true } : x)) }));
+        updateUnreadCount(Math.max(0, unreadCount - 1));
       }
-    } catch (error) {
-      console.error("Error marking as read:", error);
-      toast.error("Failed to mark as read");
+    } catch {
+      toast.error("Could not mark as read");
     }
   };
 
-  // Mark all as read
-  const markAllAsRead = async () => {
+  const markAll = async () => {
     try {
-      const response = await serviceAPI.markAllNotificationsAsRead();
-      if (response.success) {
-        setNotifications(prev =>
-          prev.map(n => ({ ...n, isRead: true, readAt: new Date() }))
-        );
-        setUnreadCount(0);
-        toast.success(`${response.data.modifiedCount} notifications marked as read`);
+      const res = await serviceAPI.markAllNotificationsAsRead();
+      if (res.success) {
+        setState((s) => ({ ...s, items: s.items.map((x) => ({ ...x, isRead: true })) }));
+        updateUnreadCount(0);
+        toast.success("All notifications marked as read");
       }
-    } catch (error) {
-      console.error("Error marking all as read:", error);
-      toast.error("Failed to mark all as read");
+    } catch {
+      toast.error("Could not mark all as read");
     }
   };
 
-  // Format time ago
-  const formatTimeAgo = (dateString) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const seconds = Math.floor((now - date) / 1000);
-
-    if (seconds < 60) return 'Just now';
-    if (seconds < 3600) return `${Math.floor(seconds / 60)} minutes ago`;
-    if (seconds < 86400) return `${Math.floor(seconds / 3600)} hours ago`;
-    if (seconds < 604800) return `${Math.floor(seconds / 86400)} days ago`;
-    return date.toLocaleDateString();
+  const remove = async (n) => {
+    try {
+      const res = await serviceAPI.deleteNotification(n._id);
+      if (res.success) {
+        setState((s) => ({ ...s, items: s.items.filter((x) => x._id !== n._id) }));
+        if (!n.isRead) updateUnreadCount(Math.max(0, unreadCount - 1));
+      }
+    } catch {
+      toast.error("Could not delete notification");
+    }
   };
 
-  const notificationTypes = [
-    { id: "all", label: "All", icon: <Bell className="h-4 w-4" /> },
-    { id: "booking", label: "Bookings", icon: <Calendar className="h-4 w-4" /> },
-    { id: "payment", label: "Payments", icon: <DollarSign className="h-4 w-4" /> },
-    { id: "system", label: "System", icon: <Bell className="h-4 w-4" /> },
-  ];
-
-  // Calculate stats
-  const stats = {
-    total: notifications.length,
-    unread: unreadCount,
-    read: notifications.filter(n => n.isRead).length
-  };
+  const pag = state.pagination;
 
   return (
-    <div
-      className="min-h-screen"
-      style={{
-        background: 'var(--background)',
-        color: 'var(--text-color)'
-      }}
-    >
-      {/* Header */}
-      <div
-        className="py-8 px-4 sm:px-6"
-        style={{
-          background: 'linear-gradient(135deg, var(--accent-color) 0%, var(--accent-dark) 100%)',
-          color: 'white'
-        }}
-      >
-        <div className="container mx-auto">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-            <div className="flex items-center gap-4">
-              <div
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center relative"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.2)',
-                  backdropFilter: 'blur(10px)'
-                }}
-              >
-                <Bell className="h-8 w-8 sm:h-10 sm:w-10" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </div>
+    <div className="container-page max-w-3xl py-6 sm:py-10">
+      <PageHeader
+        title="Notifications"
+        description={unreadCount > 0 ? `${unreadCount} unread` : "You are all caught up."}
+        actions={unreadCount > 0 && <Button variant="secondary" onClick={markAll} iconLeft={<CheckCheck size={16} aria-hidden="true" />}>Mark all as read</Button>}
+      />
 
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-bold">Notifications</h1>
-                <p className="text-white/80 mt-2 text-base">
-                  Stay updated with your service activities
-                </p>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                className="px-5 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.2)',
-                  backdropFilter: 'blur(10px)'
-                }}
-                onClick={fetchNotifications}
-                disabled={loading}
-              >
-                <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
-                Refresh
-              </button>
-              {unreadCount > 0 && (
-                <button
-                  className="px-5 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.2)',
-                    backdropFilter: 'blur(10px)'
-                  }}
-                  onClick={markAllAsRead}
-                >
-                  <CheckCircle className="h-5 w-5" />
-                  Mark all as read
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Tabs tabs={TABS} value={filter} onChange={(id) => { setFilter(id); setPage(1); }} aria-label="Notification category" />
+        <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm text-ink-2">
+          <input type="checkbox" className="size-4" checked={unreadOnly} onChange={(e) => { setUnreadOnly(e.target.checked); setPage(1); }} />
+          Unread only
+        </label>
       </div>
 
-      {/* Main Content */}
-      <div className="container mx-auto px-4 sm:px-6 py-8">
-        <div className="flex flex-col lg:flex-row gap-8">
-          {/* Filters Sidebar */}
-          <div className="lg:w-1/4">
-            <div
-              className="rounded-2xl shadow-lg p-6 sticky top-6"
-              style={{
-                backgroundColor: 'var(--card-bg)',
-                border: '1px solid var(--border-color)'
-              }}
-            >
-              <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-                <Filter className="h-5 w-5" style={{ color: 'var(--accent-color)' }} />
-                Filter by Type
-              </h2>
-              <div className="space-y-2">
-                {notificationTypes.map((type) => (
-                  <button
-                    key={type.id}
-                    onClick={() => {
-                      setFilter(type.id);
-                      setPage(1);
-                    }}
-                    className={`w-full flex items-center gap-3 p-3 rounded-lg transition-all duration-200 text-left ${
-                      filter === type.id
-                        ? "font-bold"
-                        : "hover:opacity-90"
-                    }`}
-                    style={{
-                      backgroundColor: filter === type.id ? 'var(--accent-color)' : 'transparent',
-                      color: filter === type.id ? 'white' : 'var(--text-color)'
-                    }}
-                  >
-                    {type.icon}
-                    <span className="text-base">{type.label}</span>
-                  </button>
-                ))}
-              </div>
+      {state.status === "loading" && <div className="space-y-3" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 w-full !rounded-card" />)}</div>}
 
-              {/* Stats */}
-              <div className="mt-8 pt-6 border-t" style={{ borderColor: 'var(--border-color)' }}>
-                <h3 className="font-bold mb-3 text-base">Notification Stats</h3>
-                <div className="space-y-3">
-                  <div className="flex justify-between items-center">
-                    <span style={{ color: 'var(--text-color)', opacity: 0.8 }}>Total</span>
-                    <span className="font-bold" style={{ color: 'var(--text-color)' }}>{pagination?.total || stats.total}</span>
+      {state.status === "error" && (
+        <EmptyState icon={AlertCircle} title="Could not load notifications" description="Check your connection and try again." action={<Button onClick={() => fetchNotifications()}>Retry</Button>} />
+      )}
+
+      {state.status === "ready" && state.items.length === 0 && (
+        <EmptyState icon={BellOff} title={unreadOnly ? "Nothing unread" : "No notifications"} description="Booking updates, payments and reviews will show up here." />
+      )}
+
+      {state.status === "ready" && state.items.length > 0 && (
+        <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-xs">
+          {state.items.map((n) => {
+            const Icon = ICONS[n.category] || Bell;
+            const internal = n.actionUrl && n.actionUrl.startsWith("/");
+            return (
+              <li key={n._id} className={cx("flex items-start gap-3 px-4 py-4", !n.isRead && "bg-brand-soft/50")}>
+                <span className={cx("mt-0.5 grid size-9 shrink-0 place-items-center rounded-full", n.isRead ? "bg-surface-2 text-ink-3" : "bg-brand-soft text-brand")}>
+                  <Icon size={17} aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className={cx("text-[0.95rem] text-ink", !n.isRead && "font-semibold")}>{n.title}</p>
+                    <time className="shrink-0 text-xs text-ink-3" dateTime={n.createdAt}>{timeAgo(n.createdAt)}</time>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span style={{ color: 'var(--text-color)', opacity: 0.8 }}>Unread</span>
-                    <span className="font-bold" style={{ color: 'var(--accent-color)' }}>
-                      {unreadCount}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span style={{ color: 'var(--text-color)', opacity: 0.8 }}>Read</span>
-                    <span className="font-bold" style={{ color: 'var(--text-color)' }}>
-                      {stats.read}
-                    </span>
+                  <p className="mt-0.5 text-sm text-ink-2">{n.message}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                    {n.actionUrl && (internal
+                      ? <Link to={n.actionUrl} onClick={() => markRead(n)} className="font-medium text-brand hover:underline">View details</Link>
+                      : <a href={n.actionUrl} target="_blank" rel="noopener noreferrer" onClick={() => markRead(n)} className="font-medium text-brand hover:underline">View details</a>)}
+                    {!n.isRead && <button type="button" onClick={() => markRead(n)} className="text-ink-3 hover:text-ink hover:underline cursor-pointer">Mark as read</button>}
+                    <button type="button" onClick={() => remove(n)} aria-label={`Delete notification: ${n.title}`} className="ml-auto inline-flex items-center gap-1 text-ink-3 hover:text-danger cursor-pointer"><Trash2 size={14} aria-hidden="true" />Delete</button>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
-          {/* Notifications List */}
-          <div className="lg:w-3/4">
-            {loading ? (
-              <div className="flex justify-center items-center py-12">
-                <Loader2 className="h-12 w-12 animate-spin" style={{ color: 'var(--accent-color)' }} />
-              </div>
-            ) : (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="space-y-4"
-              >
-                {notifications.length > 0 ? (
-                  <>
-                    {notifications.map((notification) => (
-                      <div
-                        key={notification._id}
-                        className={`rounded-2xl shadow-lg p-6 transition-all duration-300 hover:shadow-xl ${
-                          !notification.isRead ? 'border-l-4' : ''
-                        }`}
-                        style={{
-                          backgroundColor: 'var(--card-bg)',
-                          border: '1px solid var(--border-color)',
-                          borderLeftColor: !notification.isRead ? 'var(--accent-color)' : 'transparent',
-                          borderLeftWidth: !notification.isRead ? '4px' : '1px'
-                        }}
-                      >
-                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                          <div className="flex items-start gap-4 flex-1">
-                            <div className="mt-1">
-                              {getCategoryIcon(notification.category, notification.type)}
-                            </div>
-                            <div className="flex-1">
-                              <div className="flex items-center gap-3 mb-2 flex-wrap">
-                                <h3 className="font-bold text-lg" style={{ color: 'var(--text-color)' }}>
-                                  {notification.title}
-                                </h3>
-                                {!notification.isRead && (
-                                  <span
-                                    className="px-2 py-1 rounded-full text-xs font-bold"
-                                    style={{
-                                      backgroundColor: 'var(--accent-fade)',
-                                      color: 'var(--accent-dark)'
-                                    }}
-                                  >
-                                    New
-                                  </span>
-                                )}
-                                <span
-                                  className="px-2 py-1 rounded-full text-xs"
-                                  style={{
-                                    backgroundColor: 'var(--card-bg)',
-                                    color: 'var(--text-color)',
-                                    opacity: 0.7,
-                                    border: '1px solid var(--border-color)'
-                                  }}
-                                >
-                                  {notification.category}
-                                </span>
-                              </div>
-                              <p className="text-base mb-3" style={{ color: 'var(--text-color)', opacity: 0.8 }}>
-                                {notification.message}
-                              </p>
-                              <p className="text-base" style={{ color: 'var(--text-color)', opacity: 0.6 }}>
-                                {formatTimeAgo(notification.createdAt)}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-3 self-end sm:self-auto">
-                            {!notification.isRead && (
-                              <button
-                                onClick={() => markAsRead(notification._id)}
-                                className="px-4 py-2 rounded-lg font-medium transition-colors text-base"
-                                style={{
-                                  backgroundColor: 'var(--accent-fade)',
-                                  color: 'var(--accent-dark)'
-                                }}
-                              >
-                                Mark as read
-                              </button>
-                            )}
-                            {notification.actionUrl && (
-                              <a
-                                href={notification.actionUrl}
-                                className="px-4 py-2 rounded-lg font-medium transition-colors text-base"
-                                style={{
-                                  backgroundColor: 'var(--accent-color)',
-                                  color: 'white'
-                                }}
-                              >
-                                View
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-
-                    {/* Pagination */}
-                    {pagination && pagination.totalPages > 1 && (
-                      <div className="flex justify-center gap-2 mt-8">
-                        <button
-                          onClick={() => setPage(p => Math.max(1, p - 1))}
-                          disabled={page === 1}
-                          className="px-4 py-2 rounded-lg font-medium"
-                          style={{
-                            backgroundColor: 'var(--card-bg)',
-                            color: 'var(--text-color)',
-                            border: '1px solid var(--border-color)',
-                            opacity: page === 1 ? 0.5 : 1
-                          }}
-                        >
-                          Previous
-                        </button>
-                        <span
-                          className="px-4 py-2 rounded-lg"
-                          style={{ backgroundColor: 'var(--accent-color)', color: 'white' }}
-                        >
-                          {page} / {pagination.totalPages}
-                        </span>
-                        <button
-                          onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
-                          disabled={page === pagination.totalPages}
-                          className="px-4 py-2 rounded-lg font-medium"
-                          style={{
-                            backgroundColor: 'var(--card-bg)',
-                            color: 'var(--text-color)',
-                            border: '1px solid var(--border-color)',
-                            opacity: page === pagination.totalPages ? 0.5 : 1
-                          }}
-                        >
-                          Next
-                        </button>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div
-                    className="rounded-2xl shadow-lg p-12 text-center"
-                    style={{
-                      backgroundColor: 'var(--card-bg)',
-                      border: '1px solid var(--border-color)'
-                    }}
-                  >
-                    <Bell className="h-16 w-16 mx-auto mb-4" style={{ opacity: 0.3, color: "var(--text-color)" }} />
-                    <h3 className="text-xl font-bold mb-2" style={{ color: 'var(--text-color)' }}>
-                      No notifications found
-                    </h3>
-                    <p className="text-base mb-6" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-                      {filter === "all"
-                        ? "You're all caught up!"
-                        : `No ${filter} notifications found`}
-                    </p>
-                    {filter !== "all" && (
-                      <button
-                        onClick={() => setFilter("all")}
-                        className="px-5 py-2.5 rounded-lg font-medium transition-colors"
-                        style={{
-                          background: 'var(--accent-color)',
-                          color: 'white'
-                        }}
-                      >
-                        View all notifications
-                      </button>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            )}
-          </div>
-        </div>
-      </div>
+      {pag && pag.totalPages > 1 && (
+        <nav aria-label="Pagination" className="mt-6 flex items-center justify-center gap-3">
+          <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage((p) => p - 1)} iconLeft={<ChevronLeft size={16} aria-hidden="true" />}>Previous</Button>
+          <span className="tnum text-sm text-ink-2">Page {page} of {pag.totalPages}</span>
+          <Button variant="secondary" size="sm" disabled={page === pag.totalPages} onClick={() => setPage((p) => p + 1)} iconRight={<ChevronRight size={16} aria-hidden="true" />}>Next</Button>
+        </nav>
+      )}
     </div>
   );
 };

@@ -1,10 +1,10 @@
-import Logo from './assets/ConnectVistaLogo.png';
+import Logo from './assets/ConnectVistaLogo.webp';
 import Loader from './assets/Loading.svg';
-import Login_Illustration from './assets/Login_Illustration.png';
-import Signup_Illustration from './assets/Signup_Illustration.jpg';
-import Unauthorized_Illustration from './assets/Unauthorized_Illustration.jpg';
-import Error_Illustration from './assets/Error_Illustration.jpg';
-import Founder from './assets/Founder.png';
+import Login_Illustration from './assets/Login_Illustration.webp';
+import Signup_Illustration from './assets/Signup_Illustration.webp';
+import Unauthorized_Illustration from './assets/Unauthorized_Illustration.webp';
+import Error_Illustration from './assets/Error_Illustration.webp';
+import Founder from './assets/Founder.webp';
 import Location from './assets/Location.svg';
 import Provider from './assets/Provider.svg';
 

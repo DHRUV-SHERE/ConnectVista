@@ -1,150 +1,184 @@
-import { useState, useEffect } from 'react';
-import { 
-  FileText, Search, Download, Calendar, 
-  MapPin, IndianRupee, Tag, Loader2, Filter,
-  ArrowRight, ExternalLink
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import toast from 'react-hot-toast';
-import { invoiceAPI } from '../../services/invoiceAPI';
-import { generateInvoicePDF } from '../../utils/invoicePDF';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertCircle, CreditCard, Download, FileText, Search } from "lucide-react";
+import toast from "react-hot-toast";
+import { invoiceAPI } from "../../services/invoiceAPI";
+import { payInvoice } from "../../services/invoicePayment";
+import { useAuth } from "../../contexts/AuthContext";
+import { generateInvoicePDF } from "../../utils/invoicePDF";
+import { Badge, Button, EmptyState, Input, PageHeader, Skeleton, StatCard, Tabs } from "../../components/ui";
+import { useDebouncedValue } from "../../components/User/hooks";
+import { inr } from "../../components/User/bookingStatus";
+
+const TABS = [
+  { id: "all", label: "All" },
+  { id: "online", label: "Online" },
+  { id: "cash", label: "Cash" },
+];
+const PAY_TONE = { paid: "success", pending: "warning", failed: "danger", refunded: "neutral" };
+const needsPayment = (inv) => inv.paymentMethod === "online" && inv.paymentStatus === "pending";
+const fmt = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 const UserInvoices = () => {
-  const [invoices, setInvoices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('all'); // all, cash, online
+  const [state, setState] = useState({ status: "loading", items: [] });
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search, 250).trim().toLowerCase();
+  const [downloading, setDownloading] = useState(null);
+  const [paying, setPaying] = useState(null);
+  const { user } = useAuth();
 
-  useEffect(() => {
-    fetchInvoices();
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setState((s) => ({ ...s, status: "loading" }));
+    try {
+      const res = await invoiceAPI.getSeekerInvoices();
+      setState({ status: res.success ? "ready" : "error", items: res.success ? res.data || [] : [] });
+    } catch {
+      setState({ status: "error", items: [] });
+    }
   }, []);
+  useEffect(() => { load(); }, [load]);
 
-  const fetchInvoices = async () => {
+  const visible = useMemo(
+    () =>
+      state.items.filter((inv) => {
+        if (filter !== "all" && inv.paymentMethod !== filter) return false;
+        if (!q) return true;
+        return `${inv.invoiceNumber} ${inv.providerId?.businessName || inv.providerId?.name || ""} ${inv.bookingId?.serviceId?.name || ""}`.toLowerCase().includes(q);
+      }),
+    [state.items, filter, q]
+  );
+  const total = useMemo(() => state.items.filter((i) => i.paymentStatus === "paid").reduce((s, i) => s + (i.grandTotal || 0), 0), [state.items]);
+  const dueCount = useMemo(() => state.items.filter(needsPayment).length, [state.items]);
+
+  const pay = async (invoice) => {
+    if (paying) return;
+    setPaying(invoice._id);
     try {
-      setLoading(true);
-      const response = await invoiceAPI.getSeekerInvoices();
-      if (response.success) {
-        setInvoices(response.data);
-      }
-    } catch (error) {
-      toast.error('Failed to load invoices');
+      const result = await payInvoice(invoice, user || {});
+      if (result.status === "cancelled") toast("Payment cancelled. You can pay any time from here.");
+      else if (result.status === "settled") { toast.success("Nothing left to pay. This invoice is settled."); await load({ silent: true }); }
+      else { toast.success("Payment successful. Thank you!"); await load({ silent: true }); }
+    } catch (e) {
+      const msg = e.response?.data?.message || e.message || "Payment failed";
+      toast.error(msg);
+      // "already paid" / "not pending" responses mean the list is stale
+      if (/already|not pending/i.test(msg)) await load({ silent: true });
     } finally {
-      setLoading(false);
+      setPaying(null);
     }
   };
 
-  const filteredInvoices = invoices.filter(inv => {
-    if (filter === 'all') return true;
-    return inv.paymentMethod === filter;
-  });
-
-  const downloadInvoice = async (invoice) => {
+  const download = async (invoice) => {
+    setDownloading(invoice._id);
+    const id = toast.loading(`Preparing ${invoice.invoiceNumber}...`);
     try {
-      const toastId = toast.loading(`Generating PDF for ${invoice.invoiceNumber}...`);
       await generateInvoicePDF(invoice);
-      toast.success('Invoice downloaded successfully', { id: toastId });
-    } catch (error) {
-      console.error('PDF Error:', error);
-      toast.error('Failed to generate PDF');
+      toast.success("Invoice downloaded", { id });
+    } catch (e) {
+      console.error("PDF Error:", e);
+      toast.error("Could not generate the PDF", { id });
+    } finally {
+      setDownloading(null);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <Loader2 className="animate-spin text-blue-600" size={48} />
-      </div>
+  const payBtn = (invoice) =>
+    needsPayment(invoice) && (
+      <Button size="sm" loading={paying === invoice._id} disabled={!!paying && paying !== invoice._id} onClick={() => pay(invoice)} iconLeft={<CreditCard size={15} aria-hidden="true" />} aria-label={`Pay invoice ${invoice.invoiceNumber} now`}>
+        Pay now
+      </Button>
     );
-  }
+
+  const downloadBtn = (invoice) => (
+    <Button size="sm" variant="secondary" loading={downloading === invoice._id} onClick={() => download(invoice)} iconLeft={<Download size={15} aria-hidden="true" />} aria-label={`Download invoice ${invoice.invoiceNumber}`}>
+      PDF
+    </Button>
+  );
 
   return (
-    <div className="min-h-screen p-4 sm:p-6 lg:p-8 space-y-8" style={{ backgroundColor: 'var(--bg-color)', color: 'var(--text-color)' }}>
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold">My Service Invoices</h1>
-        <p className="opacity-60">View and download your receipts for completed services</p>
+    <div className="container-page max-w-5xl py-6 sm:py-10">
+      <PageHeader title="Invoices" description="Receipts for your completed services. Pay online invoices right here." />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
+        <StatCard label="Invoices" value={state.items.length} loading={state.status === "loading"} />
+        <StatCard label={dueCount ? `Total paid (${dueCount} due)` : "Total paid"} value={inr(total)} loading={state.status === "loading"} />
       </div>
 
-      {/* Filters */}
-      <div className="flex gap-2 p-1 bg-gray-100 rounded-xl w-fit" style={{ backgroundColor: 'var(--card-bg)', border: '1px solid var(--border-color)' }}>
-        {['all', 'online', 'cash'].map((f) => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={`px-6 py-2 rounded-lg font-bold text-sm transition-all capitalize ${
-              filter === f ? 'bg-blue-600 text-white shadow-md' : 'opacity-60 hover:opacity-100'
-            }`}
-            style={{ backgroundColor: filter === f ? 'var(--accent-color)' : 'transparent' }}
-          >
-            {f}
-          </button>
-        ))}
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Tabs variant="pill" tabs={TABS} value={filter} onChange={setFilter} aria-label="Payment method" />
+        <Input aria-label="Search invoices" type="search" wrapperClassName="sm:w-72" placeholder="Search invoice or provider" value={search} onChange={(e) => setSearch(e.target.value)} iconLeft={<Search size={17} aria-hidden="true" />} />
       </div>
 
-      {/* Invoice Grid */}
-      {filteredInvoices.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredInvoices.map((invoice) => (
-            <motion.div 
-              layout
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              key={invoice._id} 
-              className="p-6 rounded-2xl border bg-white shadow-sm hover:shadow-md transition-all group"
-              style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)' }}
-            >
-              <div className="flex justify-between items-start mb-4">
-                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
-                  <FileText size={24} />
-                </div>
-                <div className="text-right">
-                  <p className="text-[10px] font-black uppercase tracking-tighter opacity-40">{invoice.invoiceNumber}</p>
-                  <p className="text-xs font-bold opacity-60 flex items-center gap-1 justify-end">
-                    <Calendar size={12} /> {new Date(invoice.createdAt).toLocaleDateString()}
-                  </p>
-                </div>
-              </div>
+      {state.status === "loading" && (
+        <div className="space-y-3" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 w-full !rounded-card" />)}</div>
+      )}
+      {state.status === "error" && (
+        <EmptyState icon={AlertCircle} title="Could not load invoices" description="Check your connection and try again." action={<Button onClick={() => load()}>Retry</Button>} />
+      )}
+      {state.status === "ready" && visible.length === 0 && (
+        <EmptyState
+          icon={FileText}
+          title={state.items.length ? "No invoices match" : "No invoices yet"}
+          description={state.items.length ? "Try another filter or search." : "An invoice appears here once a provider completes your service."}
+          action={!state.items.length && <Button as={Link} to="/user/bookings" variant="secondary">View bookings</Button>}
+        />
+      )}
 
-              <div className="space-y-4">
-                <div>
-                  <h3 className="text-lg font-bold truncate">{invoice.providerId?.businessName || invoice.providerId?.name}</h3>
-                  <p className="text-xs opacity-60 flex items-center gap-1">
-                    <Tag size={12} /> {invoice.bookingId?.serviceId?.name || 'Service Task'}
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl bg-gray-50/50 space-y-2" style={{ backgroundColor: 'var(--bg-color)' }}>
-                  <div className="flex justify-between text-xs opacity-60">
-                    <span>Payment Method</span>
-                    <span className="font-bold uppercase">{invoice.paymentMethod}</span>
+      {state.status === "ready" && visible.length > 0 && (
+        <>
+          {/* Cards on small screens */}
+          <ul className="space-y-3 md:hidden">
+            {visible.map((inv) => (
+              <li key={inv._id} className="rounded-card border border-line bg-surface p-4 shadow-xs">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-display text-base font-semibold text-ink">{inv.providerId?.businessName || inv.providerId?.name}</p>
+                    <p className="truncate text-sm text-ink-2">{inv.bookingId?.serviceId?.name || "Service"}</p>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span className="font-medium">Total Paid</span>
-                    <span className="text-xl font-black text-blue-600">₹{invoice.grandTotal.toLocaleString()}</span>
-                  </div>
+                  <p className="tnum font-display text-lg font-semibold text-ink">{inr(inv.grandTotal)}</p>
                 </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+                  <span className="tnum">{inv.invoiceNumber}</span><span aria-hidden="true">·</span><time dateTime={inv.createdAt}>{fmt(inv.createdAt)}</time>
+                  <Badge tone={inv.paymentMethod === "online" ? "brand" : "neutral"} className="ml-auto capitalize">{inv.paymentMethod}</Badge>
+                  <Badge tone={PAY_TONE[inv.paymentStatus] || "neutral"} dot className="capitalize">{inv.paymentStatus === "pending" ? "Unpaid" : inv.paymentStatus}</Badge>
+                </div>
+                <div className="mt-3 flex justify-end gap-2">{payBtn(inv)}{downloadBtn(inv)}</div>
+              </li>
+            ))}
+          </ul>
 
-                <div className="flex gap-2">
-                  <button 
-                    onClick={() => downloadInvoice(invoice)}
-                    className="flex-1 flex items-center justify-center gap-2 py-3 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition"
-                    style={{ backgroundColor: 'var(--accent-color)' }}
-                  >
-                    <Download size={18} /> Invoice PDF
-                  </button>
-                  <button className="p-3 border rounded-xl hover:bg-gray-100 transition" style={{ borderColor: 'var(--border-color)' }}>
-                    <ExternalLink size={18} />
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </div>
-      ) : (
-        <div className="text-center py-20 opacity-40">
-          <FileText size={64} className="mx-auto mb-4" />
-          <p className="text-xl font-bold">No invoices found</p>
-          <p className="text-sm">Invoices appear here once your services are completed.</p>
-        </div>
+          {/* Table from md */}
+          <div className="hidden overflow-hidden rounded-card border border-line bg-surface shadow-xs md:block">
+            <table className="w-full text-sm">
+              <caption className="sr-only">Your invoices</caption>
+              <thead className="bg-surface-2 text-left text-xs text-ink-3">
+                <tr>
+                  <th scope="col" className="px-4 py-3 font-medium">Invoice</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Provider</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Date</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Method</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Status</th>
+                  <th scope="col" className="px-4 py-3 text-right font-medium">Total</th>
+                  <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {visible.map((inv) => (
+                  <tr key={inv._id} className="hover:bg-surface-2/60">
+                    <td className="tnum px-4 py-3 text-ink-2">{inv.invoiceNumber}</td>
+                    <td className="px-4 py-3"><span className="block font-medium text-ink">{inv.providerId?.businessName || inv.providerId?.name}</span><span className="text-ink-3">{inv.bookingId?.serviceId?.name || "Service"}</span></td>
+                    <td className="tnum px-4 py-3 text-ink-2">{fmt(inv.createdAt)}</td>
+                    <td className="px-4 py-3"><Badge tone={inv.paymentMethod === "online" ? "brand" : "neutral"} className="capitalize">{inv.paymentMethod}</Badge></td>
+                    <td className="px-4 py-3"><Badge tone={PAY_TONE[inv.paymentStatus] || "neutral"} dot className="capitalize">{inv.paymentStatus === "pending" ? "Unpaid" : inv.paymentStatus}</Badge></td>
+                    <td className="tnum px-4 py-3 text-right font-semibold text-ink">{inr(inv.grandTotal)}</td>
+                    <td className="px-4 py-3"><div className="flex justify-end gap-2">{payBtn(inv)}{downloadBtn(inv)}</div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

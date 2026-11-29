@@ -1,4 +1,4 @@
-import api from './api';
+import api, { cachedGet } from './api';
 
 // Get user's current location
 export const getCurrentLocation = () => {
@@ -64,17 +64,14 @@ const throttleRequest = async () => {
 export const serviceAPI = {
   // Get categories from JSON catalog with provider counts
   getCategories: async (options = {}) => {
-    await throttleRequest();
     const { includeCounts = true, lat, lng, radius = 15 } = options;
-    const params = new URLSearchParams();
-    
-    if (includeCounts) params.append('includeCounts', 'true');
-    if (lat) params.append('lat', lat);
-    if (lng) params.append('lng', lng);
-    if (radius) params.append('radius', radius);
-
-    const response = await api.get(`/service-catalog/categories?${params}`);
-    return response.data;
+    const params = {};
+    if (includeCounts) params.includeCounts = 'true';
+    if (lat) params.lat = lat;
+    if (lng) params.lng = lng;
+    if (radius) params.radius = radius;
+    // Public catalog data: cached + de-duplicated for 5 minutes
+    return cachedGet('/service-catalog/categories', { params });
   },
 
   // Get sub-services for a category from JSON catalog
@@ -199,7 +196,7 @@ export const serviceAPI = {
    */
   getNearbyProviders: async (categoryId, options = {}) => {
     await throttleRequest();
-    const { lat, lng, radius = 15, sortBy = 'distance', page = 1, limit = 20 } = options;
+    const { lat, lng, radius = 15, sortBy = 'distance', page = 1, limit = 20, minRating, minPrice, maxPrice, verified, available } = options;
 
     const params = new URLSearchParams();
     if (lat) params.append('lat', lat);
@@ -208,6 +205,11 @@ export const serviceAPI = {
     if (sortBy) params.append('sortBy', sortBy);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
+    if (minRating) params.append('minRating', minRating);
+    if (minPrice) params.append('minPrice', minPrice);
+    if (maxPrice) params.append('maxPrice', maxPrice);
+    if (verified) params.append('verified', 'true');
+    if (available) params.append('available', 'today');
 
     const response = await api.get(`/seeker/services/${categoryId}/providers?${params}`);
     return response.data;
@@ -254,9 +256,12 @@ export const serviceAPI = {
    */
   getSeekerBookings: async (options = {}) => {
     await throttleRequest();
-    const { status, page = 1, limit = 10 } = options;
+    const { status, page = 1, limit = 10, search, from, to } = options;
     const params = new URLSearchParams();
     if (status && status !== 'all') params.append('status', status);
+    if (search) params.append('search', search);
+    if (from) params.append('from', from);
+    if (to) params.append('to', to);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
 
@@ -273,9 +278,12 @@ export const serviceAPI = {
    */
   getProviderBookings: async (options = {}) => {
     await throttleRequest();
-    const { status, page = 1, limit = 10 } = options;
+    const { status, page = 1, limit = 10, search, from, to } = options;
     const params = new URLSearchParams();
     if (status && status !== 'all') params.append('status', status);
+    if (search) params.append('search', search);
+    if (from) params.append('from', from);
+    if (to) params.append('to', to);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
 
@@ -311,6 +319,18 @@ export const serviceAPI = {
   rejectBooking: async (bookingId, reason = '') => {
     await throttleRequest();
     const response = await api.patch(`/bookings/${bookingId}/reject`, { reason });
+    return response.data;
+  },
+
+  /**
+   * Propose a new date/time. Pending booking: applied immediately (rescheduleApplied: true).
+   * Accepted booking: stored as a request awaiting provider response (rescheduleApplied: false).
+   */
+  rescheduleBooking: async (bookingId, { bookingDate, bookingTime, reason }) => {
+    await throttleRequest();
+    const body = { bookingDate, bookingTime };
+    if (reason) body.reason = reason;
+    const response = await api.patch(`/bookings/${bookingId}/reschedule`, body);
     return response.data;
   },
 

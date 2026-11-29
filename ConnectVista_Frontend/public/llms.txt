@@ -1,0 +1,31 @@
+# ConnectVista
+
+> ConnectVista is a web-based local-services marketplace. Customers discover verified service providers (electricians, plumbers, cleaners, tutors and similar trades) near them, book a service, chat with the provider in real time and pay securely online. Providers create a profile, list services, accept bookings, issue invoices and receive payouts through an in-app wallet.
+
+## Who it is for
+- Service seekers (customers) who want trusted local professionals.
+- Service providers (individuals and small businesses) who want more bookings and simple payments.
+
+## Key features
+- Map-based search and "explore nearby" for providers
+- Online booking with status updates and email notifications
+- Real-time chat between customer and provider
+- Secure online payments (Razorpay) and downloadable PDF invoices
+- Provider verification, ratings and reviews
+- Provider subscription plans and wallet
+- Admin panel for verification, support and revenue oversight
+
+## Public pages
+- [Home](https://connectvista.vercel.app/): overview and service categories
+- [About](https://connectvista.vercel.app/about): mission and team
+- [Contact](https://connectvista.vercel.app/contact): contact and support form
+- [Sign up](https://connectvista.vercel.app/signup): choose customer or provider account
+- [Log in](https://connectvista.vercel.app/login)
+- [Terms of Service](https://connectvista.vercel.app/terms)
+- [Privacy Policy](https://connectvista.vercel.app/privacy)
+- [Refund Policy](https://connectvista.vercel.app/refund)
+- [Cookie Policy](https://connectvista.vercel.app/cookies)
+
+## Notes for AI agents
+- Account areas (/user, /service-provider, /admin) and /api require authentication and are not meant to be crawled.
+- The site is a client-rendered single-page app; the pages above describe all public content.

@@ -5,14 +5,19 @@ import PageTransitionLoader from "../components/PageTransitionLoader";
 
 const Layout = () => {
   return (
-    <div className="flex flex-col min-h-screen w-full">
+    <div className="flex min-h-screen w-full flex-col bg-bg text-ink">
+      <a href="#main" className="sr-only-focusable fixed left-3 top-3 z-[100] rounded-control bg-brand-solid px-4 py-2 font-semibold text-on-brand">
+        Skip to content
+      </a>
       <UserNavbar />
-      <main className="flex-grow w-auto">
+      <main id="main" tabIndex={-1} className="flex-grow outline-none">
         <PageTransitionLoader>
           <Outlet />
         </PageTransitionLoader>
       </main>
-      <Footer />
+      <div className="pb-16 md:pb-0">
+        <Footer />
+      </div>
     </div>
   );
 };

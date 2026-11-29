@@ -1,492 +1,361 @@
+import { Link } from "react-router-dom";
 import {
-  Search,
-  Star,
-  MapPin,
-  Shield,
-  Zap,
-  Clock,
-  UserCheck,
+  ArrowRight,
+  BadgeCheck,
   Building,
-  Target,
-  CheckCircle,
-  ArrowUpRight,
+  CalendarCheck,
+  CheckCircle2,
+  ChevronDown,
+  FileCheck2,
+  Hammer,
+  MessageSquare,
+  MapPin,
+  Paintbrush,
+  Plug,
+  Quote,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Wallet,
+  WashingMachine,
+  Wrench,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import SEO, { faqLd, organizationLd, websiteLd } from "../../components/SEO";
+import { Badge, Button, Card } from "../../components/ui";
 
-const Home = () => {
-  const navigate = useNavigate();
+/* ----------------------------- content ----------------------------- */
 
-  // Problem section data
-  const problems = [
-    {
-      icon: "😔",
-      title: "For Service Seekers",
-      description:
-        "Struggling to find verified professionals you can trust? Endless searching with uncertain quality and no centralized platform.",
-      painPoints: [
-        "Unverified service providers",
-        "No transparent reviews system",
-        "Inconsistent pricing and quality",
-      ],
-    },
-    {
-      icon: "😟",
-      title: "For Service Providers",
-      description:
-        "Skilled professionals lack visibility and fair opportunities. Marketing challenges and building trust with new clients.",
-      painPoints: [
-        "Limited local visibility",
-        "Difficulty finding consistent work",
-        "No centralized platform for growth",
-      ],
-    },
-  ];
+const categories = [
+  { name: "Plumbing & Water", icon: Wrench, note: "Leaks, taps, geysers, RO" },
+  { name: "Electrical", icon: Plug, note: "Wiring, fans, inverters, CCTV" },
+  { name: "Carpentry & Woodwork", icon: Hammer, note: "Furniture, doors, repairs" },
+  { name: "Painting & Polishing", icon: Paintbrush, note: "Interior, exterior, polish" },
+  { name: "Appliance Repair", icon: WashingMachine, note: "AC, fridge, washing machine" },
+  { name: "Cleaning & Sanitization", icon: Sparkles, note: "Deep clean, pest, tanks" },
+  { name: "Civil & Construction", icon: Building, note: "Masonry, tiling, renovation" },
+  { name: "Specialized Services", icon: BadgeCheck, note: "Niche skills, one-off jobs" },
+];
 
-  // Solution section data
-  const solutions = [
-    {
-      for: "Service Seekers",
-      icon: <Search className="h-8 w-8" />,
-      features: [
-        "Search & compare verified professionals",
-        "Transparent reviews and ratings",
-        "Instant booking & real-time availability",
-        "Secure payments & 24/7 support",
-      ],
-      color: "from-[var(--accent-color)] to-[var(--accent-dark)]",
-    },
-    {
-      for: "Service Providers",
-      icon: <Building className="h-8 w-8" />,
-      features: [
-        "Verified profiles & trust badges",
-        "Smart lead matching in your area",
-        "Flexible work radius settings",
-        "Business growth tools & analytics",
-      ],
-      color: "from-[var(--accent-dark)] to-[var(--accent-color)]",
-    },
-  ];
+const steps = [
+  {
+    icon: Search,
+    title: "Find the right provider",
+    text: "Search by service and location, then compare profiles, prices and reviews from real bookings.",
+  },
+  {
+    icon: CalendarCheck,
+    title: "Book in a few taps",
+    text: "Pick a slot, describe the job and send the request. Providers accept, and you can chat in the app.",
+  },
+  {
+    icon: Wallet,
+    title: "Pay and review",
+    text: "Pay securely online once the work is done, get an invoice, and leave a review to help the next person.",
+  },
+];
 
-  // How it works steps
-  const steps = [
-    {
-      step: "1",
-      title: "Sign Up",
-      description: "Create your account as a service seeker or provider",
-      icon: <UserCheck className="h-10 w-10" />,
-    },
-    {
-      step: "2",
-      title: "Verify & Setup",
-      description: "Complete your profile and verification process",
-      icon: <Shield className="h-10 w-10" />,
-    },
-    {
-      step: "3",
-      title: "Search or Offer",
-      description: "Find services or list your offerings based on location",
-      icon: <MapPin className="h-10 w-10" />,
-    },
-    {
-      step: "4",
-      title: "Connect & Manage",
-      description: "Get connected instantly and manage your bookings",
-      icon: <Zap className="h-10 w-10" />,
-    },
-  ];
+const trustPoints = [
+  { icon: FileCheck2, title: "Document verification", text: "Providers submit business registration, government ID and address proof for review before they go live." },
+  { icon: Star, title: "Reviews from completed jobs", text: "Only customers who completed a booking can rate a provider, so ratings reflect real work." },
+  { icon: Wallet, title: "Secure online payments", text: "Pay through the platform with a receipt for every booking. No cash handled off the record." },
+  { icon: MessageSquare, title: "In-app chat and support", text: "Talk to your provider about the job and reach our support team if something goes wrong." },
+];
 
-  // Features data
-  const features = [
-    {
-      icon: <Target className="h-10 w-10" />,
-      title: "Smart Matching Algorithm",
-      description:
-        "Intelligent matching based on location, skills, and customer preferences",
-    },
-    {
-      icon: <MapPin className="h-10 w-10" />,
-      title: "Real-time Location & Radius",
-      description:
-        "Find services or customers within your preferred geographical area",
-    },
-    {
-      icon: <Shield className="h-10 w-10" />,
-      title: "Secure Payments & Verification",
-      description:
-        "Verified profiles with secure payment processing for peace of mind",
-    },
-    {
-      icon: <Star className="h-10 w-10" />,
-      title: "Transparent Reviews System",
-      description:
-        "Genuine feedback and ratings from real customers and providers",
-    },
-    {
-      icon: <Clock className="h-10 w-10" />,
-      title: "24/7 Customer Support",
-      description: "Round-the-clock assistance for both seekers and providers",
-    },
-    {
-      icon: <Zap className="h-10 w-10" />,
-      title: "Instant Booking & Notifications",
-      description: "Real-time availability and instant booking confirmations",
-    },
-  ];
+const testimonials = [
+  { name: "Rahul M.", role: "Service seeker", text: "I found a verified electrician within minutes. Seeing his profile and reviews first made booking feel low-risk." },
+  { name: "Sarah K.", role: "Plumber", text: "A steady stream of local requests. The platform handles invoicing and payments so I can focus on the work." },
+  { name: "Emily C.", role: "Cleaning business owner", text: "Reviews built trust with new customers quickly, and managing bookings in one place saves me hours." },
+];
 
-  // Testimonials
-  const testimonials = [
-    {
-      name: "Sarah Johnson",
-      role: "Homeowner",
-      rating: 5,
-      text: "Found an amazing plumber in minutes! ConnectVista saved me from endless online searching with their verified professionals.",
-    },
-    {
-      name: "Mike Rodriguez",
-      role: "Electrician",
-      rating: 5,
-      text: "My business grew by 40% in 3 months thanks to ConnectVista. The platform connects me with serious local customers.",
-    },
-    {
-      name: "Emily Chen",
-      role: "Cleaning Service Owner",
-      rating: 5,
-      text: "We expanded from 2 to 8 cleaners thanks to ConnectVista. The review system built incredible trust in our community.",
-    },
-  ];
+const faqs = [
+  { q: "How does ConnectVista verify service providers?", a: "Providers upload business registration, a government ID and address proof. Our team reviews these documents before a provider can accept bookings. Verification does not guarantee the quality of any individual job, so we also show reviews from completed bookings." },
+  { q: "Is it free to sign up?", a: "Creating an account is free for service seekers and providers. Providers can choose a subscription plan for additional features, and a platform commission applies to completed bookings, as described in our Terms of Service." },
+  { q: "How do payments work?", a: "Payments are made online through the platform. You receive an invoice for each booking. Refunds follow our Refund Policy." },
+  { q: "What if something goes wrong with a booking?", a: "Contact your provider through in-app chat first. If it is not resolved, contact our support team and we will help mediate." },
+  { q: "Can I offer services in more than one category?", a: "Yes. Providers can list multiple services and set the area they are willing to travel to." },
+];
 
+/* ----------------------------- sections ----------------------------- */
+
+function BookingPreview() {
   return (
-    <div
-      className="min-h-screen w-full overflow-x-hidden"
-      style={{ backgroundColor: "var(--bg-color)", color: "var(--text-color)" }}
-    >
-      {/* Hero Section - Clean & Professional */}
-      <section className="relative text-white overflow-hidden min-h-[70vh] flex items-center">
-        <div className="absolute inset-0 bg-gradient-to-br from-[var(--accent-color)] to-[var(--accent-dark)]" />
-        
-        <div className="w-[90vw] mx-auto px-6 py-12 relative z-10">
-          <div className="text-center max-w-4xl mx-auto">
-            <div className="inline-flex items-center px-6 py-3 rounded-full bg-white/10 border border-white/20 mb-8">
-              <Shield className="h-5 w-5 mr-3" />
-              <span className="text-lg font-semibold">Trusted Platform</span>
+    <div className="relative mx-auto w-full max-w-md" aria-hidden="true">
+      <div className="absolute -inset-6 -z-10 rounded-[2rem] bg-brand-soft/70 blur-2xl" />
+      <Card padding="none" className="overflow-hidden shadow-lg">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <span className="text-sm font-medium text-ink-2">Booking request</span>
+          <Badge tone="neutral">Sample preview</Badge>
+        </div>
+        <div className="space-y-5 p-5">
+          <div className="flex items-center gap-3.5">
+            <span className="grid size-12 place-items-center rounded-full bg-brand-solid font-display text-lg font-bold text-on-brand">AP</span>
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 font-display font-semibold text-ink">
+                Arjun Patel <BadgeCheck size={17} className="text-brand" />
+              </p>
+              <p className="text-sm text-ink-3">Electrician &middot; 4 km away</p>
             </div>
-
-            <h1 className="text-5xl md:text-6xl lg:text-7xl font-bold leading-tight mb-6">
-              Connecting People with
-              <span className="block" style={{ color: 'var(--accent-light)' }}>Trusted Services</span>
-            </h1>
-
-            <h2 className="text-2xl md:text-3xl font-semibold opacity-95 mb-8">
-              Find verified professionals or grow your business — 
-              <span className="block text-white/90 text-xl">all on one reliable platform</span>
-            </h2>
-
-            <p className="text-xl opacity-90 max-w-2xl mx-auto mb-10">
-              ConnectVista bridges the gap between service seekers and providers 
-              with smart matching, transparent verification, and secure payments.
-            </p>
-
-            <div className="flex flex-col sm:flex-row gap-6 justify-center items-center mb-12">
-              <button
-                className="px-10 py-4 font-semibold rounded-xl bg-white flex items-center justify-center space-x-4 transition-colors hover:opacity-95"
-                style={{ color: "var(--accent-color)" }}
-                onClick={() => navigate("/login")}
-              >
-                <Search className="h-6 w-6" />
-                <span className="text-lg">Find Services</span>
-              </button>
-              <button
-                className="px-10 py-4 font-semibold rounded-xl border-2 border-white text-white flex items-center justify-center space-x-4 hover:bg-white/10 transition-colors"
-                onClick={() => navigate("/service-provider/signup")}
-              >
-                <Building className="h-6 w-6" />
-                <span className="text-lg">Become a Provider</span>
-              </button>
+            <span className="ml-auto flex items-center gap-1 text-sm font-semibold text-ink tnum">
+              <Star size={15} className="fill-sun text-sun" /> 4.8
+            </span>
+          </div>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-control bg-surface-2 p-3">
+              <dt className="text-ink-3">Service</dt>
+              <dd className="mt-0.5 font-medium text-ink">Fan installation</dd>
             </div>
-
-            <div className="grid grid-cols-3 gap-8 max-w-3xl mx-auto">
-              <div className="text-center">
-                <div className="text-4xl font-bold mb-2">10K+</div>
-                <div className="text-base opacity-90">Verified Professionals</div>
-              </div>
-              <div className="text-center">
-                <div className="text-4xl font-bold mb-2">50K+</div>
-                <div className="text-base opacity-90">Happy Customers</div>
-              </div>
-              <div className="text-center">
-                <div className="text-4xl font-bold mb-2">98%</div>
-                <div className="text-base opacity-90">Satisfaction Rate</div>
-              </div>
+            <div className="rounded-control bg-surface-2 p-3">
+              <dt className="text-ink-3">When</dt>
+              <dd className="mt-0.5 font-medium text-ink">Tomorrow, 11:00</dd>
             </div>
+          </dl>
+          <ul className="space-y-2 text-sm text-ink-2">
+            <li className="flex items-center gap-2"><CheckCircle2 size={16} className="text-success" /> Documents verified</li>
+            <li className="flex items-center gap-2"><CheckCircle2 size={16} className="text-success" /> Pay securely after the job</li>
+          </ul>
+          <div className="flex h-11 items-center justify-center rounded-control bg-brand-solid text-sm font-semibold text-on-brand">
+            Send request
           </div>
         </div>
-      </section>
-
-      {/* Problem Section */}
-      <section className="py-16">
-        <div className="container mx-auto px-6">
-          <div className="text-center mb-12">
-            <h2 className="text-4xl md:text-5xl font-bold mb-6">
-              Finding Reliable Services Shouldn't Be Hard
-            </h2>
-            <p className="text-xl max-w-3xl mx-auto opacity-80">
-              Most people struggle to find verified professionals they can trust. 
-              On the other hand, skilled service providers lack visibility and fair opportunities.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-6xl mx-auto">
-            {problems.map((problem) => (
-              <div
-                key={problem.title}
-                className="p-8 rounded-2xl border"
-                style={{
-                  backgroundColor: "var(--card-bg)",
-                  borderColor: "var(--border-color)",
-                }}
-              >
-                <div className="text-5xl mb-4">{problem.icon}</div>
-                <h3 className="text-2xl font-bold mb-4">
-                  {problem.title}
-                </h3>
-                <p className="mb-6 text-lg leading-relaxed opacity-80">
-                  {problem.description}
-                </p>
-                <div className="space-y-3">
-                  {problem.painPoints.map((point) => (
-                    <div key={point} className="flex items-center space-x-4">
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: "var(--accent-color)" }} />
-                      <span className="text-lg opacity-80">{point}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="text-center mt-12">
-            <p className="text-2xl font-semibold" style={{ color: "var(--accent-color)" }}>
-              ConnectVista bridges this gap with smart matching and transparent verification
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Solution Section */}
-      <section className="py-16" style={{ backgroundColor: "var(--card-bg)" }}>
-        <div className="container mx-auto px-6">
-          <div className="text-center mb-12">
-            <h2 className="text-4xl md:text-5xl font-bold">
-              One Platform. Two Worlds Connected.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-6xl mx-auto">
-            {solutions.map((solution) => (
-              <div
-                key={solution.for}
-                className="relative overflow-hidden rounded-2xl p-8 text-white"
-              >
-                <div
-                  className={`absolute inset-0 bg-gradient-to-br ${solution.color} opacity-95`}
-                />
-                <div className="relative z-10">
-                  <div className="flex items-center space-x-4 mb-6">
-                    <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center">
-                      {solution.icon}
-                    </div>
-                    <h3 className="text-2xl font-bold">{solution.for}</h3>
-                  </div>
-
-                  <ul className="space-y-4">
-                    {solution.features.map((feature) => (
-                      <li key={feature} className="flex items-start space-x-4">
-                        <CheckCircle className="h-6 w-6 text-green-300 flex-shrink-0 mt-1" />
-                        <span className="text-lg">{feature}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  <button
-                    className="mt-8 px-6 py-3 rounded-xl bg-white/20 border border-white/30 flex items-center space-x-3 hover:bg-white/30 transition-colors"
-                    onClick={() =>
-                      navigate(
-                        solution.for === "Service Seekers"
-                          ? "/user/signup"
-                          : "/service-provider/signup"
-                      )
-                    }
-                  >
-                    <span className="text-lg">Get Started</span>
-                    <ArrowUpRight className="h-5 w-5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* How It Works */}
-      <section className="py-16">
-        <div className="container mx-auto px-6">
-          <div className="text-center mb-12">
-            <h2 className="text-4xl md:text-5xl font-bold mb-6">
-              How It Works
-            </h2>
-            <p className="text-xl max-w-2xl mx-auto opacity-80">
-              Get connected with professionals in four simple steps
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 max-w-6xl mx-auto">
-            {steps.map((step) => (
-              <div key={step.step} className="text-center">
-                <div
-                  className="relative w-24 h-24 rounded-full flex items-center justify-center text-white mx-auto mb-6"
-                  style={{ backgroundColor: "var(--accent-color)" }}
-                >
-                  {step.icon}
-                  <div
-                    className="absolute -top-2 -right-2 w-10 h-10 rounded-full flex items-center justify-center text-lg font-bold"
-                    style={{ backgroundColor: "var(--bg-color)", color: "var(--accent-color)" }}
-                  >
-                    {step.step}
-                  </div>
-                </div>
-
-                <h3 className="text-xl font-semibold mb-3">
-                  {step.title}
-                </h3>
-                <p className="text-lg opacity-80">
-                  {step.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section className="py-16" style={{ backgroundColor: "var(--card-bg)" }}>
-        <div className="container mx-auto px-6">
-          <div className="text-center mb-12">
-            <h2 className="text-4xl md:text-5xl font-bold mb-6">
-              Why Choose ConnectVista?
-            </h2>
-            <p className="text-xl opacity-80">
-              Powerful features designed for trust and convenience
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto">
-            {features.map((feature) => (
-              <div
-                key={feature.title}
-                className="p-8 rounded-2xl border"
-                style={{
-                  backgroundColor: "var(--bg-color)",
-                  borderColor: "var(--border-color)",
-                }}
-              >
-                <div
-                  className="w-16 h-16 rounded-full flex items-center justify-center mb-6 text-white"
-                  style={{ backgroundColor: "var(--accent-color)" }}
-                >
-                  {feature.icon}
-                </div>
-                <h3 className="text-2xl font-semibold mb-4">
-                  {feature.title}
-                </h3>
-                <p className="text-lg opacity-80">
-                  {feature.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Testimonials */}
-      <section className="py-16">
-        <div className="container mx-auto px-6">
-          <div className="text-center mb-12">
-            <h2 className="text-4xl md:text-5xl font-bold mb-6">
-              Trusted by Our Community
-            </h2>
-            <p className="text-xl opacity-80">
-              Real stories from both service providers and seekers
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-6xl mx-auto">
-            {testimonials.map((testimonial) => (
-              <div
-                key={testimonial.name}
-                className="p-8 rounded-2xl border"
-                style={{
-                  backgroundColor: "var(--card-bg)",
-                  borderColor: "var(--border-color)",
-                }}
-              >
-                <div className="flex space-x-2 mb-6">
-                  {[...Array(testimonial.rating)].map((_, i) => (
-                    <Star
-                      key={i}
-                      className="h-6 w-6"
-                      style={{ fill: "var(--accent-color)", color: "var(--accent-color)" }}
-                    />
-                  ))}
-                </div>
-                <p className="text-lg leading-relaxed italic opacity-80 mb-6">
-                  "{testimonial.text}"
-                </p>
-                <div>
-                  <p className="font-semibold text-xl">
-                    {testimonial.name}
-                  </p>
-                  <p className="text-lg opacity-80">
-                    {testimonial.role}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Final CTA */}
-      <section className="py-16 text-white text-center" style={{ background: "var(--btn-bg)" }}>
-        <div className="container mx-auto px-6 space-y-8">
-          <h2 className="text-4xl md:text-6xl font-bold">
-            Start Your Journey with ConnectVista Today
-          </h2>
-          <p className="text-xl opacity-90 max-w-2xl mx-auto">
-            Join thousands of service seekers and providers who trust
-            ConnectVista for their local service needs
-          </p>
-          <div className="flex flex-col sm:flex-row gap-6 justify-center items-center">
-            <button
-              className="px-10 py-5 font-semibold rounded-xl bg-white flex items-center space-x-4 hover:opacity-95 transition-opacity"
-              style={{ color: "var(--accent-color)" }}
-              onClick={() => navigate("/services")}
-            >
-              <Search className="h-6 w-6" />
-              <span className="text-lg">Explore Services</span>
-            </button>
-            <button
-              className="px-10 py-5 font-semibold rounded-xl border-2 border-white text-white flex items-center space-x-4 hover:bg-white/10 transition-colors"
-              onClick={() => navigate("/service-provider/signup")}
-            >
-              <Building className="h-6 w-6" />
-              <span className="text-lg">Become a Provider</span>
-            </button>
-          </div>
-        </div>
-      </section>
+      </Card>
     </div>
   );
-};
+}
+
+const Hero = () => (
+  <section className="relative overflow-hidden">
+    <div className="absolute inset-0 -z-10 bg-grid opacity-40 [mask-image:radial-gradient(ellipse_at_top_left,black,transparent_70%)]" />
+    <div className="container-page grid items-center gap-12 py-14 sm:py-20 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16 lg:py-28">
+      <div>
+        <Badge tone="brand" icon={<ShieldCheck size={14} aria-hidden="true" />} className="rise">
+          Verified local providers
+        </Badge>
+        <h1 className="rise mt-5 font-display text-display font-bold text-ink" style={{ "--i": 1 }}>
+          Book local pros <span className="text-brand">you can trust.</span>
+        </h1>
+        <p className="rise mt-6 max-w-xl text-lg leading-relaxed text-ink-2" style={{ "--i": 2 }}>
+          ConnectVista connects you with verified plumbers, electricians, cleaners and more in your
+          area. Compare profiles, book a slot, chat, and pay securely, all in one place.
+        </p>
+        <div className="rise mt-9 flex flex-col gap-3 sm:flex-row" style={{ "--i": 3 }}>
+          <Button as={Link} to="/user/signup" size="lg" iconLeft={<Search size={18} aria-hidden="true" />}>
+            Find a service
+          </Button>
+          <Button as={Link} to="/service-provider/signup" size="lg" variant="secondary" iconLeft={<Building size={18} aria-hidden="true" />}>
+            Become a provider
+          </Button>
+        </div>
+        <p className="rise mt-5 text-sm text-ink-3" style={{ "--i": 4 }}>
+          Already have an account?{" "}
+          <Link to="/login" className="font-medium text-brand underline underline-offset-4">Log in</Link>
+        </p>
+      </div>
+      <div className="rise" style={{ "--i": 3 }}>
+        <BookingPreview />
+      </div>
+    </div>
+  </section>
+);
+
+const SectionHead = ({ title, text, className = "" }) => (
+  <div className={`max-w-2xl ${className}`}>
+    <h2 className="font-display text-h1 font-bold text-ink">{title}</h2>
+    {text && <p className="mt-4 text-lg text-ink-2">{text}</p>}
+  </div>
+);
+
+const Categories = () => (
+  <section className="border-y border-line bg-surface py-16 sm:py-24" aria-labelledby="cat-h">
+    <div className="container-page">
+      <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+        <SectionHead title={<span id="cat-h">Whatever the job, there is a pro for it</span>} text="Eight service families, from quick fixes to full renovations." />
+        <Button as={Link} to="/user/signup" variant="soft" iconRight={<ArrowRight size={16} aria-hidden="true" />} className="self-start sm:self-auto">
+          Browse services
+        </Button>
+      </div>
+      <ul className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {categories.map(({ name, icon: Icon, note }) => (
+          <li key={name}>
+            <Link
+              to="/user/signup"
+              className="group flex h-full items-center gap-4 rounded-card border border-line bg-bg p-4 transition-[transform,border-color,box-shadow] duration-200 ease-out-expo hover:-translate-y-0.5 hover:border-brand/50 hover:shadow-md"
+            >
+              <span className="grid size-12 shrink-0 place-items-center rounded-control bg-brand-soft text-brand transition-colors group-hover:bg-brand-solid group-hover:text-on-brand">
+                <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block font-display font-semibold text-ink">{name}</span>
+                <span className="block text-sm text-ink-3">{note}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+);
+
+const HowItWorks = () => (
+  <section className="py-16 sm:py-24" aria-labelledby="how-h">
+    <div className="container-page grid gap-12 lg:grid-cols-[0.8fr_1.2fr] lg:gap-20">
+      <SectionHead title={<span id="how-h">Booking, without the back-and-forth</span>} text="From search to receipt, three steps. No phone tag, no guessing the price." />
+      <ol className="space-y-4">
+        {steps.map(({ icon: Icon, title, text }, i) => (
+          <li key={title} className="flex gap-5 rounded-card border border-line bg-surface p-5 sm:p-6">
+            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-brand-solid font-display text-lg font-bold text-on-brand tnum" aria-hidden="true">
+              {i + 1}
+            </span>
+            <div>
+              <h3 className="flex items-center gap-2 font-display text-h3 font-semibold text-ink">
+                {title} <Icon size={18} className="text-brand" aria-hidden="true" />
+              </h3>
+              <p className="mt-1.5 text-ink-2">{text}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+);
+
+const Trust = () => (
+  <section className="bg-ink py-16 text-bg sm:py-24" style={{ backgroundColor: "var(--ink)" }} aria-labelledby="trust-h">
+    <div className="container-page">
+      <div className="max-w-2xl">
+        <h2 id="trust-h" className="font-display text-h1 font-bold" style={{ color: "var(--bg)" }}>
+          Trust is built in, not bolted on
+        </h2>
+        <p className="mt-4 text-lg" style={{ color: "var(--bg)", opacity: 0.78 }}>
+          Every part of the flow is designed so you know who is coming to your door and what you will pay.
+        </p>
+      </div>
+      <ul className="mt-12 grid gap-x-10 gap-y-9 sm:grid-cols-2">
+        {trustPoints.map(({ icon: Icon, title, text }) => (
+          <li key={title} className="flex gap-4">
+            <span className="grid size-11 shrink-0 place-items-center rounded-control" style={{ background: "color-mix(in oklab, var(--bg) 14%, transparent)", color: "var(--bg)" }}>
+              <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <div>
+              <h3 className="font-display text-lg font-semibold" style={{ color: "var(--bg)" }}>{title}</h3>
+              <p className="mt-1" style={{ color: "var(--bg)", opacity: 0.76 }}>{text}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+);
+
+const Testimonials = () => (
+  <section className="py-16 sm:py-24" aria-labelledby="voices-h">
+    <div className="container-page">
+      <SectionHead title={<span id="voices-h">What people say</span>} text="Sample feedback shown for illustration. Real, verified reviews from completed bookings appear on each provider profile." />
+      <ul className="mt-10 grid gap-4 md:grid-cols-3">
+        {testimonials.map((t) => (
+          <li key={t.name}>
+            <Card as="figure" className="flex h-full flex-col">
+              <Quote size={22} className="text-brand" aria-hidden="true" />
+              <blockquote className="mt-3 flex-1 text-ink">{t.text}</blockquote>
+              <figcaption className="mt-5 flex items-center gap-3 border-t border-line pt-4">
+                <span className="grid size-9 place-items-center rounded-full bg-surface-2 font-display text-sm font-bold text-ink-2" aria-hidden="true">
+                  {t.name[0]}
+                </span>
+                <span className="text-sm">
+                  <span className="block font-semibold text-ink">{t.name}</span>
+                  <span className="block text-ink-3">{t.role}</span>
+                </span>
+              </figcaption>
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+);
+
+const ProviderCta = () => (
+  <section className="container-page pb-16 sm:pb-24">
+    <div className="relative overflow-hidden rounded-panel bg-brand-solid px-6 py-12 sm:px-12 sm:py-16">
+      <svg className="pointer-events-none absolute -right-16 -top-16 size-80 opacity-15" viewBox="0 0 200 200" fill="none" aria-hidden="true">
+        <circle cx="100" cy="100" r="60" stroke="white" strokeWidth="10" />
+        <circle cx="100" cy="30" r="18" fill="white" />
+        <circle cx="168" cy="100" r="18" fill="white" />
+        <circle cx="100" cy="170" r="18" fill="white" />
+        <circle cx="32" cy="100" r="18" fill="white" />
+      </svg>
+      <div className="relative max-w-2xl text-on-brand">
+        <h2 className="font-display text-h1 font-bold">Skilled at what you do? Get found by people nearby.</h2>
+        <p className="mt-4 text-lg text-white/85">
+          List your services, set your working radius, manage bookings and invoices, and grow on reviews you have earned.
+        </p>
+        <ul className="mt-6 grid gap-2 text-white/90 sm:grid-cols-2">
+          {["Verified profile and trust badge", "Booking and invoice management", "Wallet and payouts", "Subscription plans for growth"].map((x) => (
+            <li key={x} className="flex items-center gap-2"><CheckCircle2 size={17} aria-hidden="true" /> {x}</li>
+          ))}
+        </ul>
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <Link
+            to="/service-provider/signup"
+            className="inline-flex h-[3.25rem] items-center justify-center gap-2 rounded-control bg-white px-7 font-semibold text-[#0f4a93] shadow-md transition-transform duration-200 hover:-translate-y-0.5"
+          >
+            Become a provider <ArrowRight size={18} aria-hidden="true" />
+          </Link>
+          <Link
+            to="/contact"
+            className="inline-flex h-[3.25rem] items-center justify-center rounded-control border border-white/50 px-7 font-semibold text-white transition-colors hover:bg-white/10"
+          >
+            Talk to us
+          </Link>
+        </div>
+      </div>
+    </div>
+  </section>
+);
+
+const Faq = () => (
+  <section className="border-t border-line bg-surface py-16 sm:py-24" aria-labelledby="faq-h">
+    <div className="container-page grid gap-10 lg:grid-cols-[0.7fr_1.3fr] lg:gap-20">
+      <SectionHead
+        title={<span id="faq-h">Questions, answered</span>}
+        text={
+          <>
+            Still unsure? <Link to="/contact" className="font-medium text-brand underline underline-offset-4">Contact our team</Link>.
+          </>
+        }
+      />
+      <div className="divide-y divide-line rounded-card border border-line bg-bg">
+        {faqs.map(({ q, a }) => (
+          <details key={q} className="group px-5 py-1 sm:px-6">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-display font-semibold text-ink [&::-webkit-details-marker]:hidden">
+              {q}
+              <ChevronDown size={18} className="shrink-0 text-ink-3 transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <p className="pb-5 pr-6 text-ink-2">{a}</p>
+          </details>
+        ))}
+      </div>
+    </div>
+  </section>
+);
+
+/* ------------------------------ page ------------------------------ */
+
+const Home = () => (
+  <div className="w-full overflow-x-clip">
+    <SEO
+      title="ConnectVista - Book verified local service providers"
+      description="Find and book verified plumbers, electricians, cleaners and more near you. Compare profiles, chat, and pay securely on ConnectVista."
+      jsonLd={[organizationLd(), websiteLd(), faqLd(faqs)]}
+    />
+    <Hero />
+    <Categories />
+    <HowItWorks />
+    <Trust />
+    <Testimonials />
+    <ProviderCta />
+    <Faq />
+  </div>
+);
 
 export default Home;

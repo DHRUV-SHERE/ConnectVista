@@ -1,1059 +1,529 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Calendar, Clock, MapPin, Phone, Mail, CheckCircle, XCircle, CalendarClock, MessageCircle, DollarSign, Search, Filter, Download, Eye, MoreVertical, Loader2, RefreshCw, AlertCircle, FileText } from 'lucide-react';
+import {
+  Calendar, Clock, CheckCircle2, IndianRupee, Search, RefreshCw, AlertCircle, ChevronLeft, ChevronRight,
+  List, CalendarDays, CalendarX,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
+import { AnimatePresence } from 'framer-motion';
 import { serviceAPI } from '../../services/serviceAPI';
+import { providerBookingsAPI } from '../../services/providerBookingsAPI';
 import { walletAPI } from '../../services/walletAPI';
 import { sendBookingStatusUpdateEmail } from '../../services/emailService';
 import { useSocket } from '../../contexts/SocketContext';
-import { useModal } from '../../contexts/ModalContext';
 import InvoiceBuilder from '../../components/ServiceProvider/InvoiceBuilder';
-import { AnimatePresence } from 'framer-motion';
+import BookingsCalendar from '../../components/ServiceProvider/BookingsCalendar';
+import BookingDetailModal, { RescheduleModal } from '../../components/ServiceProvider/BookingDetailModal';
+import { BookingCard, BookingRow } from '../../components/ServiceProvider/BookingsParts';
+import {
+  Button, Input, Textarea, Card, Modal, Skeleton, EmptyState, Tabs, PageHeader, StatCard,
+} from '../../components/ui';
+
+function useDebounced(value, delay = 300) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
+
+const DIALOGS = {
+  accept: {
+    title: 'Accept booking',
+    description: 'The customer will be notified that you accepted this request.',
+    confirm: 'Accept booking',
+    variant: 'primary',
+  },
+  reject: {
+    title: 'Reject booking',
+    description: 'Tell the customer why you cannot take this booking.',
+    confirm: 'Reject booking',
+    variant: 'danger',
+    reason: 'Reason for rejection',
+  },
+  cancel: {
+    title: 'Cancel booking',
+    description: 'The customer will be notified. Please give a reason.',
+    confirm: 'Cancel booking',
+    variant: 'danger',
+    reason: 'Reason for cancellation',
+  },
+};
+
+const STATUS_QUERY = {
+  all: undefined,
+  pending: 'pending',
+  accepted: 'accepted,confirmed',
+  'in-progress': 'in-progress',
+  completed: 'completed',
+  cancelled: 'cancelled',
+};
+
+const STATUS_LABEL = { accept: 'Accepted', reject: 'Rejected', cancel: 'Cancelled' };
+
+function ListSkeleton() {
+  return (
+    <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading bookings">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex items-center gap-3 rounded-card border border-line p-4">
+          <Skeleton circle className="size-10 shrink-0" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-3.5 w-56 max-w-full" />
+          </div>
+          <Skeleton className="hidden h-8 w-24 sm:block" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const ServiceProviderBookings = () => {
-  const { subscribe, markCategoryAsRead } = useSocket();
-  const { confirm, prompt } = useModal();
-  const navigate = useNavigate();
+  const { subscribe, markCategoryAsRead, socket } = useSocket();
+
+  const [view, setView] = useState('list');
   const [activeTab, setActiveTab] = useState('all');
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   const [bookings, setBookings] = useState([]);
-  const [stats, setStats] = useState({ total: 0, pending: 0, accepted: 0, confirmed: 0, totalRevenue: 0 });
+  const [stats, setStats] = useState(null);
   const [pagination, setPagination] = useState(null);
   const [actionLoading, setActionLoading] = useState(null);
-  const [searchQuery, setSearchQuery] = useState('');
 
-  // Mark booking notifications as read
+  const [search, setSearch] = useState('');
+  const query = useDebounced(search, 300);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  const [calRange, setCalRange] = useState(null); // { from, to } of the visible month
+  const [calBookings, setCalBookings] = useState([]);
+  const [calLoading, setCalLoading] = useState(false);
+  const [calError, setCalError] = useState(false);
+
+  const [dialog, setDialog] = useState(null); // { type, id }
+  const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState('');
+
+  const [detailId, setDetailId] = useState(null);
+  const [rescheduleId, setRescheduleId] = useState(null);
+  const [invoiceBooking, setInvoiceBooking] = useState(null);
+  const [walletBalance, setWalletBalance] = useState(0);
+
   useEffect(() => {
     markCategoryAsRead('booking');
   }, [markCategoryAsRead]);
 
-  // Invoice Builder State
-  const [showInvoiceBuilder, setShowInvoiceBuilder] = useState(false);
-  const [selectedBookingForInvoice, setSelectedBookingForInvoice] = useState(null);
-  const [walletBalance, setWalletBalance] = useState(0);
-
-  // Fetch wallet balance
-  const fetchWallet = async () => {
+  const fetchWallet = useCallback(async () => {
     try {
       const response = await walletAPI.getWalletDetails();
-      if (response.success) {
-        setWalletBalance(response.data.walletBalance);
-      }
-    } catch (error) {
-      console.error('Error fetching wallet:', error);
+      if (response.success) setWalletBalance(response.data.walletBalance);
+    } catch (err) {
+      console.error('Error fetching wallet:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchWallet();
-  }, []);
+  }, [fetchWallet]);
 
-  // Fetch bookings
   const fetchBookings = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await serviceAPI.getProviderBookings({
-        status: activeTab === 'all' ? undefined : activeTab,
+      setError(false);
+      const response = await providerBookingsAPI.list({
+        status: STATUS_QUERY[activeTab],
+        from: dateFrom,
+        to: dateTo,
+        search: query.trim(),
         page,
-        limit: 10
+        limit: 10,
       });
-
       if (response.success) {
         setBookings(response.data.bookings || []);
-        setStats(response.data.stats || stats);
+        if (response.data.stats) setStats(response.data.stats);
         setPagination(response.data.pagination);
+      } else {
+        setError(true);
       }
-    } catch (error) {
-      console.error('Error fetching bookings:', error);
+    } catch (err) {
+      console.error('Error fetching bookings:', err);
       toast.error('Failed to load bookings');
+      setError(true);
     } finally {
       setLoading(false);
     }
-  }, [activeTab, page]);
+  }, [activeTab, page, dateFrom, dateTo, query]);
 
-  // Initial fetch
   useEffect(() => {
     fetchBookings();
   }, [fetchBookings]);
 
-  // Subscribe to real-time booking events
+  // Calendar fetches only the visible month (server-side from/to), up to 100 per page
+  const fetchCalendar = useCallback(async () => {
+    if (!calRange) return;
+    try {
+      setCalLoading(true);
+      setCalError(false);
+      let p = 1;
+      let all = [];
+      let totalPages = 1;
+      do {
+        const response = await providerBookingsAPI.list({ from: calRange.from, to: calRange.to, search: query.trim(), page: p, limit: 100 });
+        if (!response.success) throw new Error('failed');
+        all = all.concat(response.data.bookings || []);
+        totalPages = response.data.pagination?.totalPages || 1;
+        p += 1;
+      } while (p <= totalPages && p <= 5);
+      setCalBookings(all);
+    } catch (err) {
+      console.error('Error fetching calendar bookings:', err);
+      toast.error('Failed to load calendar');
+      setCalError(true);
+    } finally {
+      setCalLoading(false);
+    }
+  }, [calRange, query]);
+
   useEffect(() => {
-    const unsubscribeNew = subscribe('booking:new', (data) => {
-      toast.success(`New booking request from ${data.booking?.seekerName || 'a customer'}!`, {
-        duration: 5000,
-        icon: '📅'
-      });
-      fetchBookings();
-    });
+    if (view === 'calendar') fetchCalendar();
+  }, [view, fetchCalendar]);
 
-    const unsubscribeCancelled = subscribe('booking:cancelled', (data) => {
-      toast('A booking has been cancelled', { icon: 'ℹ️' });
-      fetchBookings();
-    });
+  const refreshAll = useCallback(() => {
+    fetchBookings();
+    if (view === 'calendar') fetchCalendar();
+  }, [fetchBookings, fetchCalendar, view]);
 
+  useEffect(() => {
+    const offNew = subscribe('booking:new', (data) => {
+      toast.success(`New booking request from ${data.booking?.seekerName || 'a customer'}!`, { duration: 5000 });
+      refreshAll();
+    });
+    const offCancelled = subscribe('booking:cancelled', () => {
+      toast('A booking has been cancelled');
+      refreshAll();
+    });
     return () => {
-      unsubscribeNew();
-      unsubscribeCancelled();
+      offNew();
+      offCancelled();
     };
-  }, [subscribe, fetchBookings]);
+  }, [subscribe, refreshAll]);
 
-  // Calculate display stats
-  const displayStats = useMemo(() => [
-    {
-      label: 'Total Bookings',
-      value: stats.total,
-      color: 'var(--accent-color)',
-      icon: Calendar
-    },
-    {
-      label: 'Pending Review',
-      value: stats.pending,
-      color: 'var(--accent-color)',
-      icon: Clock
-    },
-    {
-      label: 'Accepted',
-      value: stats.accepted + (stats.confirmed || 0),
-      color: '#3b82f6',
-      icon: CheckCircle
-    },
-    {
-      label: 'Total Revenue',
-      value: `₹${stats.totalRevenue || 0}`,
-      color: '#10b981',
-      icon: DollarSign
-    },
-  ], [stats]);
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'pending':
-        return {
-          background: 'var(--accent-color)',
-          color: 'var(--accent-color)',
-          text: 'Pending Review'
-        };
-      case 'accepted':
-        return {
-          background: '#3b82f6',
-          color: '#3b82f6',
-          text: 'Accepted'
-        };
-      case 'confirmed':
-        return {
-          background: '#3b82f6',
-          color: '#3b82f6',
-          text: 'Confirmed'
-        };
-      case 'in-progress':
-        return {
-          background: '#8b5cf6',
-          color: '#8b5cf6',
-          text: 'In Progress'
-        };
-      case 'completed':
-        return {
-          background: '#10b981',
-          color: '#10b981',
-          text: 'Completed'
-        };
-      case 'cancelled':
-        return {
-          background: '#ef4444',
-          color: '#ef4444',
-          text: 'Cancelled'
-        };
-      case 'rejected':
-        return {
-          background: '#ef4444',
-          color: '#ef4444',
-          text: 'Rejected'
-        };
-      default:
-        return {
-          background: 'var(--border-color)',
-          color: 'var(--text-color)',
-          text: 'Unknown'
-        };
-    }
-  };
-
-  const getPaymentStatusColor = (status) => {
-    switch (status) {
-      case 'paid':
-        return { color: '#10b981', text: 'Paid' };
-      case 'pending':
-        return { color: '#f59e0b', text: 'Pending' };
-      case 'refunded':
-        return { color: '#ef4444', text: 'Refunded' };
-      default:
-        return { color: 'var(--text-color)', text: 'Unknown' };
-    }
-  };
-
-  const handleAccept = useCallback(async (id) => {
-    const isConfirmed = await confirm(
-      'Accept Booking',
-      'Are you sure you want to accept this booking request?',
-      'info'
-    );
-    if (!isConfirmed) return;
-
-    try {
-      setActionLoading(id);
-      const response = await serviceAPI.acceptBooking(id);
-
-      if (response.success) {
-        toast.success('Booking accepted! Customer has been notified.');
-        
-        // Send email notification to seeker
-        try {
-          const booking = response.data;
-          const seekerEmail = booking.seekerId?.userId?.email;
-          const seekerName = booking.seekerId?.name;
-          
-          if (seekerEmail) {
-            await sendBookingStatusUpdateEmail({
-              seeker_name: seekerName,
-              seeker_email: seekerEmail,
-              provider_name: booking.providerId?.businessName || booking.providerId?.name,
-              status: 'Accepted',
-              booking_date: new Date(booking.bookingDate).toLocaleDateString(),
-              booking_time: booking.bookingTime,
-              view_booking_link: `${window.location.origin}/user/bookings`
-            });
-          }
-        } catch (emailError) {
-          console.error('Failed to send status email:', emailError);
-        }
-
-        fetchBookings();
+  // Seeker asked to move the slot. SocketContext does not forward this event, so listen on the raw socket.
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onResched = (data) => {
+      if (data?.rescheduleStatus === 'pending') {
+        toast('A customer requested to reschedule a booking', { duration: 6000 });
       } else {
-        toast.error(response.message || 'Failed to accept booking');
+        toast('A customer changed their booking time');
       }
-    } catch (error) {
-      console.error('Accept booking error:', error);
-      toast.error(error.response?.data?.message || 'Failed to accept booking');
-    } finally {
-      setActionLoading(null);
-    }
-  }, [fetchBookings]);
+      refreshAll();
+    };
+    socket.on('booking:rescheduled', onResched);
+    return () => socket.off('booking:rescheduled', onResched);
+  }, [socket, refreshAll]);
 
-  const handleReject = useCallback(async (id) => {
-    const reason = await prompt(
-      'Reject Booking',
-      'Please provide a reason for rejecting this booking:',
-      'Reason for rejection...'
-    );
-    if (!reason) return;
+  /* ---------- actions ---------- */
 
+  const notifySeeker = useCallback(async (booking, status) => {
     try {
-      setActionLoading(id);
-      const response = await serviceAPI.rejectBooking(id, reason);
-
-      if (response.success) {
-        toast.success('Booking rejected. Customer has been notified.');
-        
-        // Send email notification to seeker
-        try {
-          const booking = response.data;
-          const seekerEmail = booking.seekerId?.userId?.email;
-          const seekerName = booking.seekerId?.name;
-          
-          if (seekerEmail) {
-            await sendBookingStatusUpdateEmail({
-              seeker_name: seekerName,
-              seeker_email: seekerEmail,
-              provider_name: booking.providerId?.businessName || booking.providerId?.name,
-              status: 'Rejected',
-              booking_date: new Date(booking.bookingDate).toLocaleDateString(),
-              booking_time: booking.bookingTime,
-              view_booking_link: `${window.location.origin}/user/bookings`
-            });
-          }
-        } catch (emailError) {
-          console.error('Failed to send status email:', emailError);
-        }
-
-        fetchBookings();
-      } else {
-        toast.error(response.message || 'Failed to reject booking');
-      }
-    } catch (error) {
-      console.error('Reject booking error:', error);
-      toast.error(error.response?.data?.message || 'Failed to reject booking');
-    } finally {
-      setActionLoading(null);
+      const seekerEmail = booking.seekerId?.userId?.email;
+      if (!seekerEmail) return;
+      await sendBookingStatusUpdateEmail({
+        seeker_name: booking.seekerId?.name,
+        seeker_email: seekerEmail,
+        provider_name: booking.providerId?.businessName || booking.providerId?.name,
+        status,
+        booking_date: new Date(booking.bookingDate).toLocaleDateString(),
+        booking_time: booking.bookingTime,
+        view_booking_link: `${window.location.origin}/user/bookings`,
+      });
+    } catch (emailError) {
+      console.error('Failed to send status email:', emailError);
     }
-  }, [fetchBookings]);
-
-  const handleCancel = useCallback(async (id) => {
-    const reason = await prompt(
-      'Cancel Booking',
-      'Please provide a reason for cancellation:',
-      'Reason for cancellation...'
-    );
-    if (!reason) return;
-
-    try {
-      setActionLoading(id);
-      const response = await serviceAPI.cancelBooking(id, reason);
-
-      if (response.success) {
-        toast.success('Booking cancelled.');
-
-        // Send email notification to seeker
-        try {
-          const booking = response.data;
-          const seekerEmail = booking.seekerId?.userId?.email;
-          const seekerName = booking.seekerId?.name;
-          
-          if (seekerEmail) {
-            await sendBookingStatusUpdateEmail({
-              seeker_name: seekerName,
-              seeker_email: seekerEmail,
-              provider_name: booking.providerId?.businessName || booking.providerId?.name,
-              status: 'Cancelled',
-              booking_date: new Date(booking.bookingDate).toLocaleDateString(),
-              booking_time: booking.bookingTime,
-              view_booking_link: `${window.location.origin}/user/bookings`
-            });
-          }
-        } catch (emailError) {
-          console.error('Failed to send status email:', emailError);
-        }
-
-        fetchBookings();
-      } else {
-        toast.error(response.message || 'Failed to cancel booking');
-      }
-    } catch (error) {
-      console.error('Cancel booking error:', error);
-      toast.error(error.response?.data?.message || 'Failed to cancel booking');
-    } finally {
-      setActionLoading(null);
-    }
-  }, [fetchBookings]);
-
-  const handleComplete = useCallback(async (booking) => {
-    setSelectedBookingForInvoice(booking);
-    setShowInvoiceBuilder(true);
   }, []);
 
+  const openAccept = useCallback((id) => { setDialog({ type: 'accept', id }); setReason(''); setReasonError(''); }, []);
+  const openReject = useCallback((id) => { setDialog({ type: 'reject', id }); setReason(''); setReasonError(''); }, []);
+  const openCancel = useCallback((id) => { setDialog({ type: 'cancel', id }); setReason(''); setReasonError(''); }, []);
+  const openComplete = useCallback((booking) => setInvoiceBooking(booking), []);
+  const closeDetail = useCallback(() => setDetailId(null), []);
+  const closeReschedule = useCallback(() => setRescheduleId(null), []);
+  const openDetail = useCallback((id) => setDetailId(id), []);
+  const openReschedule = useCallback((id) => setRescheduleId(id), []);
+
+  const startJob = useCallback(async (id) => {
+    try {
+      setActionLoading(id);
+      const res = await providerBookingsAPI.start(id);
+      if (res.success) {
+        toast.success('Job started.');
+        refreshAll();
+      } else toast.error(res.message || 'Could not start job');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not start job');
+    } finally {
+      setActionLoading(null);
+    }
+  }, [refreshAll]);
+
+  const respondReschedule = useCallback(async (id, action, note) => {
+    try {
+      setActionLoading(id);
+      const res = await providerBookingsAPI.respondReschedule(id, action, note);
+      if (res.success) {
+        toast.success(action === 'accept' ? 'New time accepted. Customer notified.' : 'Reschedule declined. Customer notified.');
+        setRescheduleId(null);
+        refreshAll();
+      } else toast.error(res.message || 'Could not respond');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not respond');
+    } finally {
+      setActionLoading(null);
+    }
+  }, [refreshAll]);
+
+  const closeDialog = useCallback(() => {
+    if (!actionLoading) setDialog(null);
+  }, [actionLoading]);
+
+  const runDialog = async () => {
+    const { type, id } = dialog;
+    const cfg = DIALOGS[type];
+    if (cfg.reason && !reason.trim()) {
+      setReasonError('A reason is required.');
+      return;
+    }
+    const call = { accept: () => serviceAPI.acceptBooking(id), reject: () => serviceAPI.rejectBooking(id, reason), cancel: () => serviceAPI.cancelBooking(id, reason) }[type];
+    const okMsg = {
+      accept: 'Booking accepted! Customer has been notified.',
+      reject: 'Booking rejected. Customer has been notified.',
+      cancel: 'Booking cancelled.',
+    }[type];
+    try {
+      setActionLoading(id);
+      const response = await call();
+      if (response.success) {
+        toast.success(okMsg);
+        notifySeeker(response.data, STATUS_LABEL[type]);
+        setDialog(null);
+        refreshAll();
+      } else {
+        toast.error(response.message || `Failed to ${type} booking`);
+      }
+    } catch (err) {
+      console.error(`${type} booking error:`, err);
+      toast.error(err.response?.data?.message || `Failed to ${type} booking`);
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const handleInvoiceSuccess = () => {
-    setShowInvoiceBuilder(false);
-    setSelectedBookingForInvoice(null);
-    fetchBookings();
+    setInvoiceBooking(null);
+    refreshAll();
     fetchWallet();
   };
 
-  const handleContactCustomer = useCallback((phone, email) => {
-    const choice = window.confirm('Contact customer:\n\nOK for Call\nCancel for Email');
-    if (choice) {
-      window.open(`tel:${phone}`);
-    } else {
-      window.open(`mailto:${email}`);
-    }
-  }, []);
+  /* ---------- derived data ---------- */
 
-  // Format date
-  const formatDate = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-IN', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    });
-  };
+  const filtered = bookings;
+  const calFiltered = calBookings;
+  const detailBooking = useMemo(
+    () => [...bookings, ...calBookings].find((b) => b._id === detailId) || null,
+    [bookings, calBookings, detailId]
+  );
+  const rescheduleBooking = useMemo(
+    () => [...bookings, ...calBookings].find((b) => b._id === rescheduleId) || null,
+    [bookings, calBookings, rescheduleId]
+  );
 
-  // Format time
-  const formatTime = (timeString) => {
-    if (!timeString) return '';
-    const [hours, minutes] = timeString.split(':');
-    const hour = parseInt(hours);
-    const ampm = hour >= 12 ? 'PM' : 'AM';
-    const hour12 = hour % 12 || 12;
-    return `${hour12}:${minutes} ${ampm}`;
-  };
+  const tabs = useMemo(() => [
+    { id: 'all', label: 'All', count: stats?.total },
+    { id: 'pending', label: 'Pending', count: stats?.pending },
+    { id: 'accepted', label: 'Accepted', count: stats ? (stats.accepted || 0) + (stats.confirmed || 0) : undefined },
+    { id: 'in-progress', label: 'In progress', count: stats?.['in-progress'] },
+    { id: 'completed', label: 'Completed', count: stats?.completed },
+    { id: 'cancelled', label: 'Cancelled', count: stats?.cancelled },
+  ], [stats]);
 
-  // Get initials from name
-  const getInitials = (name) => {
-    if (!name) return 'C';
-    const parts = name.split(' ').filter(part => part.length > 0);
-    return parts.map(part => part[0]).join('').toUpperCase().slice(0, 3);
-  };
+  const hasFilters = Boolean(query || dateFrom || dateTo);
+  const clearFilters = () => { setSearch(''); setDateFrom(''); setDateTo(''); setPage(1); };
 
-  // Filter bookings based on search
-  const filteredBookings = useMemo(() => {
-    if (!searchQuery) return bookings;
+  const handlers = { onAccept: openAccept, onReject: openReject, onComplete: openComplete, onCancel: openCancel, onStart: startJob, onDetail: openDetail, onReschedule: openReschedule };
+  const renderCard = useCallback((b) => (
+    <BookingCard key={b._id} booking={b} busy={actionLoading === b._id} {...handlers} />
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [actionLoading, openAccept, openReject, openComplete, openCancel, startJob, openDetail, openReschedule]);
 
-    const query = searchQuery.toLowerCase();
-    return bookings.filter((booking) =>
-      booking.seekerId?.name?.toLowerCase().includes(query) ||
-      booking.seekerId?.user?.email?.toLowerCase().includes(query) ||
-      booking._id?.toLowerCase().includes(query)
-    );
-  }, [bookings, searchQuery]);
-
-  const tabs = [
-    { value: 'all', label: 'All Bookings' },
-    { value: 'pending', label: 'Pending' },
-    { value: 'accepted', label: 'Accepted' },
-    { value: 'completed', label: 'Completed' },
-    { value: 'cancelled', label: 'Cancelled' },
-  ];
+  const cfg = dialog ? DIALOGS[dialog.type] : null;
+  const isLoadingActive = view === 'list' ? loading : calLoading;
+  const isErrorActive = view === 'list' ? error : calError;
 
   return (
-    <>
+    <div>
       <AnimatePresence>
-        {showInvoiceBuilder && selectedBookingForInvoice && (
+        {invoiceBooking && (
           <InvoiceBuilder
-            booking={selectedBookingForInvoice}
+            booking={invoiceBooking}
             walletBalance={walletBalance}
-            onClose={() => setShowInvoiceBuilder(false)}
+            onClose={() => setInvoiceBooking(null)}
             onSuccess={handleInvoiceSuccess}
           />
         )}
       </AnimatePresence>
 
-      <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '1.5rem',
-        backgroundColor: 'var(--background)',
-        color: 'var(--text-color)',
-        padding: '1rem',
-        margin: '0 auto',
-        width: '100%',
-        boxSizing: 'border-box'
-      }}>
-      {/* Header */}
-      <div>
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.5rem',
-          marginBottom: '1.5rem'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-            <div>
-              <h1 style={{
-                fontSize: 'clamp(1.5rem, 4vw, 2rem)',
-                fontWeight: 'bold',
-                margin: 0
-              }}>Bookings Management</h1>
-              <p style={{
-                color: 'var(--text-color)',
-                opacity: 0.8,
-                fontSize: 'clamp(0.875rem, 2vw, 1.125rem)',
-                margin: 0
-              }}>Manage your service requests and appointments</p>
-            </div>
-            <button
-              onClick={fetchBookings}
-              disabled={loading}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.75rem 1.25rem',
-                backgroundColor: 'var(--accent-color)',
-                border: 'none',
-                borderRadius: '0.75rem',
-                color: 'white',
-                fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                cursor: 'pointer',
-                opacity: loading ? 0.7 : 1
-              }}
-            >
-              <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
+      <PageHeader
+        title="Bookings"
+        description="Manage service requests and appointments."
+        actions={
+          <>
+            <Tabs
+              variant="pill"
+              aria-label="Bookings view"
+              value={view}
+              onChange={setView}
+              tabs={[
+                { id: 'list', label: 'List', icon: <List size={16} aria-hidden="true" /> },
+                { id: 'calendar', label: 'Calendar', icon: <CalendarDays size={16} aria-hidden="true" /> },
+              ]}
+            />
+            <Button variant="secondary" size="sm" onClick={refreshAll} disabled={isLoadingActive}
+              iconLeft={<RefreshCw size={16} aria-hidden="true" className={isLoadingActive ? 'animate-spin' : ''} />}>
               Refresh
-            </button>
+            </Button>
+          </>
+        }
+      />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Total" value={stats?.total ?? 0} icon={Calendar} loading={!stats && loading} />
+        <StatCard label="Pending" value={stats?.pending ?? 0} icon={Clock} loading={!stats && loading} />
+        <StatCard label="Accepted" value={(stats?.accepted || 0) + (stats?.confirmed || 0)} icon={CheckCircle2} loading={!stats && loading} />
+        <StatCard label="Revenue" value={`₹${stats?.totalRevenue || 0}`} icon={IndianRupee} loading={!stats && loading} />
+      </div>
+
+      <Card padding="none">
+        <div className="flex flex-col gap-4 p-4 sm:p-5">
+          {view === 'list' && (
+            <Tabs
+              tabs={tabs}
+              value={activeTab}
+              aria-label="Booking status"
+              onChange={(id) => { setActiveTab(id); setPage(1); }}
+            />
+          )}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_11rem_11rem_auto] lg:items-end">
+            <Input
+              type="search"
+              aria-label="Search bookings"
+              placeholder="Search customer name or booking ID"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              iconLeft={<Search size={18} aria-hidden="true" />}
+              wrapperClassName="sm:col-span-2 lg:col-span-1"
+            />
+            <Input type="date" label="From" disabled={view === 'calendar'} value={dateFrom} max={dateTo || undefined} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} />
+            <Input type="date" label="To" disabled={view === 'calendar'} value={dateTo} min={dateFrom || undefined} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} />
+            {hasFilters && <Button variant="ghost" onClick={clearFilters}>Clear</Button>}
           </div>
         </div>
 
-        {/* Search */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-          backgroundColor: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          padding: '0.75rem 1rem',
-          width: '100%',
-          boxSizing: 'border-box',
-          marginBottom: '1.5rem'
-        }}>
-          <Search size={20} style={{ opacity: 0.5, flexShrink: 0 }} />
-          <input
-            type="text"
-            placeholder="Search by customer name or email..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              flex: 1,
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--text-color)',
-              fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-              outline: 'none',
-              minWidth: '0'
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Stats Cards */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))',
-        gap: '1rem'
-      }}>
-        {displayStats.map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <div key={stat.label} style={{
-              backgroundColor: 'var(--card-bg)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '1rem',
-              padding: '1.25rem',
-              transition: 'transform 0.2s',
-              minWidth: '0'
-            }}>
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '0.75rem'
-              }}>
-                <Icon size={24} style={{ color: stat.color, opacity: 0.8 }} />
-                <span style={{
-                  fontSize: 'clamp(0.75rem, 2vw, 0.875rem)',
-                  color: 'var(--text-color)',
-                  opacity: 0.8,
-                  fontWeight: '500',
-                  textAlign: 'right'
-                }}>{stat.label}</span>
-              </div>
-              <p style={{
-                fontSize: 'clamp(1.5rem, 4vw, 2rem)',
-                fontWeight: 'bold',
-                color: stat.color,
-                margin: 0,
-                lineHeight: '1.2'
-              }}>{stat.value}</p>
+        <div className="border-t border-line p-4 sm:p-5">
+          {view === 'calendar' && !calError ? (
+            <div aria-busy={calLoading} className={calLoading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+              <BookingsCalendar bookings={calFiltered} renderBooking={renderCard} onMonthChange={setCalRange} />
             </div>
-          );
-        })}
-      </div>
-
-      {/* Main Content Area */}
-      <div style={{
-        backgroundColor: 'var(--card-bg)',
-        border: '1px solid var(--border-color)',
-        borderRadius: '1rem',
-        overflow: 'hidden'
-      }}>
-        {/* Tabs */}
-        <div style={{
-          display: 'flex',
-          overflowX: 'auto',
-          gap: '0.5rem',
-          padding: '1.25rem',
-          paddingBottom: '0',
-          scrollbarWidth: 'none'
-        }}>
-          {tabs.map((tab) => {
-            const isActive = activeTab === tab.value;
-
-            return (
-              <button
-                key={tab.value}
-                onClick={() => {
-                  setActiveTab(tab.value);
-                  setPage(1);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  padding: '0.625rem 1.25rem',
-                  backgroundColor: isActive ? 'var(--accent-color)' : 'var(--card-bg)',
-                  color: isActive ? 'white' : 'var(--text-color)',
-                  border: `1px solid ${isActive ? 'var(--accent-color)' : 'var(--border-color)'}`,
-                  borderRadius: '0.75rem',
-                  cursor: 'pointer',
-                  fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                  fontWeight: '500',
-                  whiteSpace: 'nowrap',
-                  transition: 'all 0.2s',
-                  flexShrink: 0
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Bookings List */}
-        <div style={{ padding: '1.25rem' }}>
-          {loading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem' }}>
-              <Loader2 size={48} style={{ color: 'var(--accent-color)' }} className="animate-spin" />
-            </div>
-          ) : filteredBookings.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
-              <Calendar size={48} style={{ margin: '0 auto 1rem', opacity: 0.5 }} />
-              <h3 style={{
-                fontSize: 'clamp(1.25rem, 3vw, 1.5rem)',
-                fontWeight: '600',
-                marginBottom: '0.5rem'
-              }}>No bookings found</h3>
-              <p style={{ opacity: 0.7, fontSize: 'clamp(0.875rem, 2vw, 1.125rem)' }}>
-                {searchQuery ? 'Try adjusting your search' : 'No bookings in this category yet'}
-              </p>
-            </div>
+          ) : isLoadingActive ? (
+            <ListSkeleton />
+          ) : isErrorActive ? (
+            <EmptyState
+              icon={AlertCircle}
+              title="Could not load bookings"
+              description="Check your connection and try again."
+              action={<Button onClick={refreshAll} iconLeft={<RefreshCw size={16} aria-hidden="true" />}>Retry</Button>}
+              className="border-0 py-10"
+            />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={hasFilters ? Search : CalendarX}
+              title={hasFilters ? 'No bookings match' : 'No bookings yet'}
+              description={hasFilters ? 'Try adjusting your search or dates.' : 'Nothing in this category yet.'}
+              action={hasFilters ? <Button variant="secondary" onClick={clearFilters}>Clear filters</Button> : null}
+              className="border-0 py-10"
+            />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {filteredBookings.map((booking) => {
-                const statusStyle = getStatusColor(booking.status);
-                const paymentStyle = getPaymentStatusColor(booking.paymentStatus);
-                const isActionLoading = actionLoading === booking._id;
-                const seeker = booking.seekerId;
-
-                return (
-                  <div key={booking._id} style={{
-                    backgroundColor: 'var(--background)',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '0.75rem',
-                    overflow: 'hidden',
-                    transition: 'all 0.2s'
-                  }}>
-                    {/* Booking Header */}
-                    <div style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '1rem',
-                      padding: '1.25rem',
-                      borderBottom: '1px solid var(--border-color)'
-                    }}>
-                      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-                        <div style={{
-                          width: '48px',
-                          height: '48px',
-                          borderRadius: '50%',
-                          overflow: 'hidden',
-                          flexShrink: 0,
-                          backgroundColor: 'var(--accent-fade)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center'
-                        }}>
-                          {seeker?.profileImage && seeker.profileImage !== 'default-avatar.png' ? (
-                            <img
-                              src={seeker.profileImage}
-                              alt={seeker?.name || 'Customer'}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                            />
-                          ) : (
-                            <span style={{ fontSize: '1rem', fontWeight: 'bold', color: 'var(--accent-color)' }}>
-                              {getInitials(seeker?.name)}
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
-                            <h3 style={{
-                              fontSize: 'clamp(1rem, 2.5vw, 1.25rem)',
-                              fontWeight: '600',
-                              margin: 0,
-                              wordBreak: 'break-word'
-                            }}>{seeker?.name || 'Customer'}</h3>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
-                              <span style={{
-                                padding: '0.25rem 0.625rem',
-                                borderRadius: '9999px',
-                                fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)',
-                                fontWeight: '600',
-                                backgroundColor: `${statusStyle.background}20`,
-                                color: statusStyle.color,
-                                whiteSpace: 'nowrap'
-                              }}>
-                                {statusStyle.text}
-                              </span>
-                              <span style={{
-                                padding: '0.25rem 0.625rem',
-                                borderRadius: '9999px',
-                                fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)',
-                                fontWeight: '600',
-                                backgroundColor: `${paymentStyle.color}20`,
-                                color: paymentStyle.color,
-                                whiteSpace: 'nowrap'
-                              }}>
-                                {paymentStyle.text}
-                              </span>
-                              {booking.priority === 'urgent' && (
-                                <span style={{
-                                  padding: '0.25rem 0.625rem',
-                                  borderRadius: '9999px',
-                                  fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)',
-                                  fontWeight: '600',
-                                  backgroundColor: '#fee2e2',
-                                  color: '#dc2626',
-                                  whiteSpace: 'nowrap'
-                                }}>
-                                  Urgent
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Booking Details */}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-                        <span style={{
-                          fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)',
-                          color: 'var(--text-color)',
-                          opacity: 0.7,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.25rem'
-                        }}>
-                          <Calendar size={14} />
-                          {formatDate(booking.bookingDate)} • {formatTime(booking.bookingTime)}
-                        </span>
-                        <span style={{
-                          fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)',
-                          color: 'var(--accent-color)',
-                          fontWeight: '600',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.25rem'
-                        }}>
-                          ₹ {booking.totalPrice}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Expanded Details */}
-                    <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                      {/* Customer Contact */}
-                      <div>
-                        <h4 style={{ fontSize: 'clamp(0.875rem, 2vw, 1rem)', fontWeight: '600', margin: '0 0 0.75rem 0' }}>
-                          Customer Details
-                        </h4>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                          {seeker?.user?.phone && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <Phone size={16} style={{ opacity: 0.7 }} />
-                              <a href={`tel:${seeker.user.phone}`} style={{ color: 'var(--text-color)', textDecoration: 'none', fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)' }}>
-                                {seeker.user.phone}
-                              </a>
-                            </div>
-                          )}
-                          {seeker?.user?.email && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <Mail size={16} style={{ opacity: 0.7 }} />
-                              <a href={`mailto:${seeker.user.email}`} style={{ color: 'var(--text-color)', textDecoration: 'none', fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)' }}>
-                                {seeker.user.email}
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Service Address */}
-                      {booking.serviceAddress && (
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
-                          <MapPin size={16} style={{ opacity: 0.7, flexShrink: 0, marginTop: '0.125rem' }} />
-                          <span style={{ fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)', opacity: 0.8, wordBreak: 'break-word' }}>
-                            {booking.serviceAddress.street}
-                            {booking.serviceAddress.city && `, ${booking.serviceAddress.city}`}
-                            {booking.serviceAddress.state && `, ${booking.serviceAddress.state}`}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Customer Notes */}
-                      {booking.additionalNote && (
-                        <div style={{
-                          backgroundColor: 'var(--border-color)',
-                          opacity: 0.7,
-                          padding: '0.875rem',
-                          borderRadius: '0.75rem'
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                            <MessageCircle size={16} />
-                            <h5 style={{ fontSize: 'clamp(0.875rem, 2vw, 0.875rem)', fontWeight: '600', margin: 0 }}>
-                              Customer Notes
-                            </h5>
-                          </div>
-                          <p style={{ fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)', opacity: 0.8, margin: 0, lineHeight: '1.5' }}>
-                            {booking.additionalNote}
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Cancellation Reason */}
-                      {booking.cancellationReason && (
-                        <div style={{
-                          backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                          padding: '0.875rem',
-                          borderRadius: '0.75rem',
-                          borderLeft: '3px solid #ef4444'
-                        }}>
-                          <p style={{ fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)', fontWeight: '600', color: '#ef4444', margin: '0 0 0.25rem 0' }}>
-                            Cancellation Reason:
-                          </p>
-                          <p style={{ fontSize: 'clamp(0.75rem, 1.5vw, 0.875rem)', opacity: 0.8, margin: 0 }}>
-                            {booking.cancellationReason}
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Action Buttons */}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', paddingTop: '0.5rem' }}>
-                        {booking.status === 'pending' && (
-                          <>
-                            <button
-                              onClick={() => handleAccept(booking._id)}
-                              disabled={isActionLoading}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '0.5rem',
-                                padding: '0.75rem',
-                                backgroundColor: 'var(--accent-color)',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '0.75rem',
-                                cursor: 'pointer',
-                                fontWeight: '600',
-                                fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                                width: '100%',
-                                opacity: isActionLoading ? 0.7 : 1
-                              }}
-                            >
-                              {isActionLoading ? (
-                                <Loader2 size={18} className="animate-spin" />
-                              ) : (
-                                <CheckCircle size={18} />
-                              )}
-                              Accept Booking
-                            </button>
-                            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                              <button
-                                onClick={() => handleReject(booking._id)}
-                                disabled={isActionLoading}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: '0.5rem',
-                                  padding: '0.75rem',
-                                  backgroundColor: '#ef4444',
-                                  color: 'white',
-                                  border: 'none',
-                                  borderRadius: '0.75rem',
-                                  cursor: 'pointer',
-                                  fontWeight: '600',
-                                  fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                                  flex: '1 1 auto',
-                                  minWidth: '140px',
-                                  opacity: isActionLoading ? 0.7 : 1
-                                }}
-                              >
-                                <XCircle size={18} />
-                                Reject
-                              </button>
-                            </div>
-                          </>
-                        )}
-
-                        {(booking.status === 'accepted' || booking.status === 'confirmed') && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                            <button
-                              onClick={() => handleComplete(booking)}
-                              disabled={isActionLoading}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '0.5rem',
-                                padding: '0.75rem',
-                                backgroundColor: '#10b981',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '0.75rem',
-                                cursor: 'pointer',
-                                fontWeight: '600',
-                                fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                                width: '100%',
-                                opacity: isActionLoading ? 0.7 : 1
-                              }}
-                            >
-                              {isActionLoading ? (
-                                <Loader2 size={18} className="animate-spin" />
-                              ) : (
-                                <CheckCircle size={18} />
-                              )}
-                              Complete Service
-                            </button>
-                            {/* Chat Button */}
-                            <button
-                                onClick={() => navigate(`/service-provider/chat/${booking._id}`)}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: '0.5rem',
-                                  padding: '0.75rem',
-                                  backgroundColor: 'var(--accent-fade)',
-                                  color: 'var(--accent-color)',
-                                  border: '1px solid var(--accent-color)',
-                                  borderRadius: '0.75rem',
-                                  cursor: 'pointer',
-                                  fontWeight: '600',
-                                  fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                                  width: '100%'
-                                }}
-                              >
-                                <MessageCircle size={18} />
-                                Chat with Customer
-                              </button>
-                            {seeker?.user?.phone && (
-                              <button
-                                onClick={() => handleContactCustomer(seeker.user.phone, seeker.user.email)}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: '0.5rem',
-                                  padding: '0.75rem',
-                                  backgroundColor: 'var(--accent-color)',
-                                  color: 'white',
-                                  border: 'none',
-                                  borderRadius: '0.75rem',
-                                  cursor: 'pointer',
-                                  fontWeight: '600',
-                                  fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                                  width: '100%'
-                                }}
-                              >
-                                <Phone size={18} />
-                                Contact Customer
-                              </button>
-                            )}
-                            <button
-                              onClick={() => handleCancel(booking._id)}
-                              disabled={isActionLoading}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '0.5rem',
-                                padding: '0.75rem',
-                                backgroundColor: 'transparent',
-                                border: '1px solid var(--border-color)',
-                                borderRadius: '0.75rem',
-                                cursor: 'pointer',
-                                color: 'var(--text-color)',
-                                fontWeight: '600',
-                                fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                                width: '100%',
-                                opacity: isActionLoading ? 0.7 : 1
-                              }}
-                            >
-                              <XCircle size={18} />
-                              Cancel Booking
-                            </button>
-                          </div>
-                        )}
-
-                        {(booking.status === 'completed' || booking.status === 'cancelled' || booking.status === 'rejected') && seeker?.user?.phone && (
-                          <button
-                            onClick={() => handleContactCustomer(seeker.user.phone, seeker.user.email)}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '0.5rem',
-                              padding: '0.75rem',
-                              backgroundColor: 'transparent',
-                              border: '1px solid var(--border-color)',
-                              borderRadius: '0.75rem',
-                              cursor: 'pointer',
-                              color: 'var(--text-color)',
-                              fontWeight: '600',
-                              fontSize: 'clamp(0.875rem, 2vw, 1rem)',
-                              width: '100%'
-                            }}
-                          >
-                            <Phone size={18} />
-                            Contact Customer
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <>
+              <div className="flex flex-col gap-3 md:hidden">{filtered.map(renderCard)}</div>
+              <div className="hidden md:block overflow-x-auto rounded-card border border-line">
+                <table className="w-full text-left text-sm">
+                  <caption className="sr-only">Bookings</caption>
+                  <thead className="bg-surface-2 text-ink-2">
+                    <tr>
+                      <th scope="col" className="px-4 py-3 font-medium">Customer</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Schedule</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Amount</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Status</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((b) => (
+                      <BookingRow key={b._id} booking={b} busy={actionLoading === b._id} {...handlers} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
-          {/* Pagination */}
-          {pagination && pagination.totalPages > 1 && (
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', marginTop: '1.5rem' }}>
-              <button
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1 || loading}
-                style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: 'var(--card-bg)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.5rem',
-                  cursor: 'pointer',
-                  color: 'var(--text-color)',
-                  opacity: page === 1 ? 0.5 : 1
-                }}
-              >
-                Previous
-              </button>
-              <span style={{
-                padding: '0.5rem 1rem',
-                backgroundColor: 'var(--accent-color)',
-                color: 'white',
-                borderRadius: '0.5rem'
-              }}>
-                {page} / {pagination.totalPages}
-              </span>
-              <button
-                onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
-                disabled={page === pagination.totalPages || loading}
-                style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: 'var(--card-bg)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.5rem',
-                  cursor: 'pointer',
-                  color: 'var(--text-color)',
-                  opacity: page === pagination.totalPages ? 0.5 : 1
-                }}
-              >
-                Next
-              </button>
-            </div>
+          {view === 'list' && !loading && !error && pagination && pagination.totalPages > 1 && (
+            <nav aria-label="Bookings pages" className="mt-6 flex items-center justify-center gap-3">
+              <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}
+                iconLeft={<ChevronLeft size={16} aria-hidden="true" />}>Previous</Button>
+              <span className="text-sm text-ink-2 tnum" aria-live="polite">Page {page} of {pagination.totalPages} · {pagination.total} bookings</span>
+              <Button variant="secondary" size="sm" disabled={page >= pagination.totalPages}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                iconRight={<ChevronRight size={16} aria-hidden="true" />}>Next</Button>
+            </nav>
           )}
         </div>
-      </div>
+      </Card>
+
+      <BookingDetailModal booking={detailBooking} onClose={closeDetail} />
+      <RescheduleModal
+        booking={rescheduleBooking}
+        busy={Boolean(actionLoading)}
+        onClose={closeReschedule}
+        onRespond={respondReschedule}
+      />
+
+      <Modal
+        open={Boolean(dialog)}
+        onClose={closeDialog}
+        title={cfg?.title}
+        description={cfg?.description}
+        size="sm"
+        footer={cfg && (
+          <>
+            <Button variant="ghost" onClick={closeDialog} disabled={Boolean(actionLoading)}>Keep booking</Button>
+            <Button variant={cfg.variant} onClick={runDialog} loading={Boolean(actionLoading)}>{cfg.confirm}</Button>
+          </>
+        )}
+      >
+        {cfg?.reason && (
+          <Textarea
+            label={cfg.reason}
+            value={reason}
+            onChange={(e) => { setReason(e.target.value); setReasonError(''); }}
+            error={reasonError}
+            required
+            rows={3}
+          />
+        )}
+      </Modal>
     </div>
-    </>
   );
 };
 

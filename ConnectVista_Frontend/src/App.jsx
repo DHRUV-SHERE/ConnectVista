@@ -1,88 +1,112 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { BrowserRouter as Router, Routes, Route, useLocation } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import { AuthProvider } from "./contexts/AuthContext";
 import ProtectedRoute from "./routes/ProtectedRoutes";
 import CommonHome from "./pages/Common/CommonHome";
-import CommonAbout from "./pages/Common/CommonAbout";
-import CommonContact from "./pages/Common/CommonContact";
 
-import LoginPage from "./pages/Login";
-import SignupSelection from "./pages/SignupSelector";
-import ForgotPassword from "./pages/Common/ForgotPassword";
-import ResetPassword from "./pages/Common/ResetPassword";
 
-import UserSignup from "./pages/User/UserSignup";
-import ServiceProviderSignup from "./pages/ServiceProvider/ServiceProviderSignup";
-import ServiceProviderVerification from "./pages/ServiceProvider/ServiceProviderVerification";
 
-import UnauthorizedPage from "./pages/Common/Unauthorized";
-import ErrorPage from "./pages/Common/Error";
-import Error500 from "./pages/Common/Error500";
-import Error503 from "./pages/Common/Error503";
-import TermsOfService from "./pages/Common/TermsOfService";
-import PrivacyPolicy from "./pages/Common/PrivacyPolicy";
-import RefundPolicy from "./pages/Common/RefundPolicy";
-import CookiePolicy from "./pages/Common/CookiePolicy";
 
 import Layout from "./layout/CommonLayout";
 import { ModalProvider } from "./contexts/ModalContext";
 import { SocketProvider } from "./contexts/SocketContext";
 import ScrollToTop from "./components/Common/ScrollToTop";
+import { ThemeProvider } from "./contexts/ThemeContext";
+import ErrorBoundary from "./utils/ErrorBoundary";
 
 // Import layouts and components
-import UserLayout from "./layout/UserLayout";
-import ServiceProviderLayout from "./layout/ServiceProviderLayout";
-import UserHome from "./pages/User/UserHome";
-import UserDashboard from "./pages/User/UserDashboard";
-import UserServices from "./pages/User/UserServices";
-import UserExplore from "./pages/User/UserExplore";
-import UserProfile from "./pages/User/UserProfile";
-import UserNotification from "./pages/User/UserNotification";
-import UserBookings from "./pages/User/UserBookings";
-import UserInvoices from "./pages/User/UserInvoices";
-import UserAccountLayout from "./layout/UserAccountLayout";
-import ServiceProviderDashboard from "./pages/ServiceProvider/ServiceProviderDashboard";
-import ServiceProviderProfile from "./pages/ServiceProvider/ServiceProviderProfile";
-import ServiceManagement from "./pages/ServiceProvider/ServiceManagement";
-import ServiceProviderNotification from "./pages/ServiceProvider/ServiceProviderNotification";
-import ServiceProviderBookings from "./pages/ServiceProvider/ServiceProviderBookings";
-import ServiceProviderReviews from "./pages/ServiceProvider/ServiceProviderReviews";
-import ServiceProviderSettings from "./pages/ServiceProvider/ServiceProviderSettings";
-import ServiceProviderSubscription from "./pages/ServiceProvider/ServiceProviderSubscription";
-import ServiceProviderWallet from "./pages/ServiceProvider/ServiceProviderWallet";
-import ServiceProviderInvoices from "./pages/ServiceProvider/ServiceProviderInvoices";
-import PaymentPage from "./pages/PaymentPage";
-import Chat from "./pages/Common/Chat";
-import ServiceProviderSupportRequests from "./pages/ServiceProvider/ServiceProviderSupportRequests";
+
+const CommonAbout = lazy(() => import("./pages/Common/CommonAbout"));
+const CommonContact = lazy(() => import("./pages/Common/CommonContact"));
+const LoginPage = lazy(() => import("./pages/Login"));
+const SignupSelection = lazy(() => import("./pages/SignupSelector"));
+const ForgotPassword = lazy(() => import("./pages/Common/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/Common/ResetPassword"));
+const UserSignup = lazy(() => import("./pages/User/UserSignup"));
+const ServiceProviderSignup = lazy(() => import("./pages/ServiceProvider/ServiceProviderSignup"));
+const ServiceProviderVerification = lazy(() => import("./pages/ServiceProvider/ServiceProviderVerification"));
+const UnauthorizedPage = lazy(() => import("./pages/Common/Unauthorized"));
+const ErrorPage = lazy(() => import("./pages/Common/Error"));
+const Error500 = lazy(() => import("./pages/Common/Error500"));
+const Error503 = lazy(() => import("./pages/Common/Error503"));
+const TermsOfService = lazy(() => import("./pages/Common/TermsOfService"));
+const PrivacyPolicy = lazy(() => import("./pages/Common/PrivacyPolicy"));
+const RefundPolicy = lazy(() => import("./pages/Common/RefundPolicy"));
+const CookiePolicy = lazy(() => import("./pages/Common/CookiePolicy"));
+const UserLayout = lazy(() => import("./layout/UserLayout"));
+const ServiceProviderLayout = lazy(() => import("./layout/ServiceProviderLayout"));
+const UserHome = lazy(() => import("./pages/User/UserHome"));
+const UserDashboard = lazy(() => import("./pages/User/UserDashboard"));
+const UserServices = lazy(() => import("./pages/User/UserServices"));
+const UserExplore = lazy(() => import("./pages/User/UserExplore"));
+const UserProfile = lazy(() => import("./pages/User/UserProfile"));
+const UserNotification = lazy(() => import("./pages/User/UserNotification"));
+const UserBookings = lazy(() => import("./pages/User/UserBookings"));
+const UserInvoices = lazy(() => import("./pages/User/UserInvoices"));
+const UserAccountLayout = lazy(() => import("./layout/UserAccountLayout"));
+const ServiceProviderDashboard = lazy(() => import("./pages/ServiceProvider/ServiceProviderDashboard"));
+const ServiceProviderProfile = lazy(() => import("./pages/ServiceProvider/ServiceProviderProfile"));
+const ServiceManagement = lazy(() => import("./pages/ServiceProvider/ServiceManagement"));
+const ServiceProviderNotification = lazy(() => import("./pages/ServiceProvider/ServiceProviderNotification"));
+const ServiceProviderBookings = lazy(() => import("./pages/ServiceProvider/ServiceProviderBookings"));
+const ServiceProviderReviews = lazy(() => import("./pages/ServiceProvider/ServiceProviderReviews"));
+const ServiceProviderSettings = lazy(() => import("./pages/ServiceProvider/ServiceProviderSettings"));
+const ServiceProviderSubscription = lazy(() => import("./pages/ServiceProvider/ServiceProviderSubscription"));
+const ServiceProviderWallet = lazy(() => import("./pages/ServiceProvider/ServiceProviderWallet"));
+const ServiceProviderInvoices = lazy(() => import("./pages/ServiceProvider/ServiceProviderInvoices"));
+const PaymentPage = lazy(() => import("./pages/PaymentPage"));
+const Chat = lazy(() => import("./pages/Common/Chat"));
+const ServiceProviderSupportRequests = lazy(() => import("./pages/ServiceProvider/ServiceProviderSupportRequests"));
+
+function RouteFallback() {
+  return (
+    <div role="status" aria-label="Loading" style={{ minHeight: "60vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: 40, height: 40, borderRadius: "50%", border: "4px solid var(--line, #dde4ed)", borderTopColor: "var(--brand-solid, #1b6fd0)", animation: "cv-spin .8s linear infinite" }} />
+      <style>{"@keyframes cv-spin{to{transform:rotate(360deg)}}"}</style>
+    </div>
+  );
+}
+
+// Resets the error boundary on navigation
+function RoutedBoundary({ children }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+}
 
 function App() {
   return (
+    <ThemeProvider>
     <AuthProvider>
       <SocketProvider>
         <ModalProvider>
           <Router>
           <ScrollToTop />
-          <Toaster 
-            position="bottom-right" 
+          <Toaster
+            position="bottom-right"
             reverseOrder={false}
             toastOptions={{
               duration: 4000,
               style: {
-                background: '#fff',
-                color: '#363636',
+                background: 'var(--surface)',
+                color: 'var(--ink)',
+                border: '1px solid var(--line)',
                 borderRadius: '12px',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-                padding: '12px 24px',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+                padding: '12px 20px',
               },
+              iconTheme: { primary: 'var(--brand-solid)', secondary: 'var(--on-brand)' },
             }}
           />
-          <Routes>
+          <RoutedBoundary>
+<Suspense fallback={<RouteFallback />}>
+<Routes>
             {/* ✅ Public Routes WITH Layout (Header/Footer) */}
             <Route element={<Layout />}>
-              <Route path="/" element={<CommonHome />} />
-              <Route path="/about" element={<CommonAbout />} />
-              <Route path="/contact" element={<CommonContact />} />
-              <Route path="/unauthorized" element={<UnauthorizedPage />} />
+              <Route path="/" element={<Suspense fallback={<RouteFallback />}><CommonHome /></Suspense>} />
+              <Route path="/about" element={<Suspense fallback={<RouteFallback />}><CommonAbout /></Suspense>} />
+              <Route path="/contact" element={<Suspense fallback={<RouteFallback />}><CommonContact /></Suspense>} />
+              <Route path="/unauthorized" element={<Suspense fallback={<RouteFallback />}><UnauthorizedPage /></Suspense>} />
             </Route>
 
             {/* ✅ Legal Pages (WITHOUT Layout for full screen) */}
@@ -113,18 +137,18 @@ function App() {
                 <UserLayout />
               </ProtectedRoute>
             }>
-              <Route index element={<UserHome />} />
-              <Route path="home" element={<UserHome />} />
-              <Route path="services" element={<UserServices />} />
-              <Route path="explore" element={<UserExplore />} />
-              <Route path="profile" element={<UserProfile />} />
-              <Route path="notifications" element={<UserNotification />} />
-              <Route path="bookings" element={<UserBookings />} />
-              <Route path="invoices" element={<UserInvoices />} />
-              <Route path="chat" element={<Chat />} />
-              <Route path="chat/:bookingId" element={<Chat />} />
-              <Route path="about" element={<CommonAbout />} />
-              <Route path="contact" element={<CommonContact />} />
+              <Route index element={<Suspense fallback={<RouteFallback />}><UserHome /></Suspense>} />
+              <Route path="home" element={<Suspense fallback={<RouteFallback />}><UserHome /></Suspense>} />
+              <Route path="services" element={<Suspense fallback={<RouteFallback />}><UserServices /></Suspense>} />
+              <Route path="explore" element={<Suspense fallback={<RouteFallback />}><UserExplore /></Suspense>} />
+              <Route path="profile" element={<Suspense fallback={<RouteFallback />}><UserProfile /></Suspense>} />
+              <Route path="notifications" element={<Suspense fallback={<RouteFallback />}><UserNotification /></Suspense>} />
+              <Route path="bookings" element={<Suspense fallback={<RouteFallback />}><UserBookings /></Suspense>} />
+              <Route path="invoices" element={<Suspense fallback={<RouteFallback />}><UserInvoices /></Suspense>} />
+              <Route path="chat" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
+              <Route path="chat/:bookingId" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
+              <Route path="about" element={<Suspense fallback={<RouteFallback />}><CommonAbout /></Suspense>} />
+              <Route path="contact" element={<Suspense fallback={<RouteFallback />}><CommonContact /></Suspense>} />
             </Route>
 
             {/* ✅ Service Provider Protected Routes */}
@@ -133,20 +157,20 @@ function App() {
                 <ServiceProviderLayout />
               </ProtectedRoute>
             }>
-              <Route index element={<ServiceProviderDashboard />} />
-              <Route path="dashboard" element={<ServiceProviderDashboard />} />
-              <Route path="profile" element={<ServiceProviderProfile />} />
-              <Route path="services" element={<ServiceManagement />} />
-              <Route path="bookings" element={<ServiceProviderBookings />} />
-              <Route path="reviews" element={<ServiceProviderReviews />} />
-              <Route path="notifications" element={<ServiceProviderNotification />} />
-              <Route path="subscription" element={<ServiceProviderSubscription />} />
-              <Route path="wallet" element={<ServiceProviderWallet />} />
-              <Route path="invoices" element={<ServiceProviderInvoices />} />
-              <Route path="support-requests" element={<ServiceProviderSupportRequests />} />
-              <Route path="chat" element={<Chat />} />
-              <Route path="chat/:bookingId" element={<Chat />} />
-              <Route path="settings" element={<ServiceProviderSettings />} />
+              <Route index element={<Suspense fallback={<RouteFallback />}><ServiceProviderDashboard /></Suspense>} />
+              <Route path="dashboard" element={<Suspense fallback={<RouteFallback />}><ServiceProviderDashboard /></Suspense>} />
+              <Route path="profile" element={<Suspense fallback={<RouteFallback />}><ServiceProviderProfile /></Suspense>} />
+              <Route path="services" element={<Suspense fallback={<RouteFallback />}><ServiceManagement /></Suspense>} />
+              <Route path="bookings" element={<Suspense fallback={<RouteFallback />}><ServiceProviderBookings /></Suspense>} />
+              <Route path="reviews" element={<Suspense fallback={<RouteFallback />}><ServiceProviderReviews /></Suspense>} />
+              <Route path="notifications" element={<Suspense fallback={<RouteFallback />}><ServiceProviderNotification /></Suspense>} />
+              <Route path="subscription" element={<Suspense fallback={<RouteFallback />}><ServiceProviderSubscription /></Suspense>} />
+              <Route path="wallet" element={<Suspense fallback={<RouteFallback />}><ServiceProviderWallet /></Suspense>} />
+              <Route path="invoices" element={<Suspense fallback={<RouteFallback />}><ServiceProviderInvoices /></Suspense>} />
+              <Route path="support-requests" element={<Suspense fallback={<RouteFallback />}><ServiceProviderSupportRequests /></Suspense>} />
+              <Route path="chat" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
+              <Route path="chat/:bookingId" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
+              <Route path="settings" element={<Suspense fallback={<RouteFallback />}><ServiceProviderSettings /></Suspense>} />
             </Route>
 
             {/* ✅ Service Provider Verification */}
@@ -159,10 +183,13 @@ function App() {
             {/* ✅ Error Routes */}
             <Route path="*" element={<ErrorPage />} />
           </Routes>
+</Suspense>
+</RoutedBoundary>
           </Router>
         </ModalProvider>
       </SocketProvider>
     </AuthProvider>
+    </ThemeProvider>
   );
 }
 

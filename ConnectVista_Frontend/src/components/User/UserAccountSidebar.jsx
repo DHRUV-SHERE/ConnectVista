@@ -1,57 +1,36 @@
-import { Link, useLocation } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  Calendar, 
-  FileText, 
-  Bell, 
-  User, 
-  Heart,
-  ChevronRight
-} from 'lucide-react';
+import { NavLink } from 'react-router-dom';
+import { LayoutDashboard, Calendar, FileText, Bell, User } from 'lucide-react';
+import { cx } from '../ui';
 
-const UserAccountSidebar = () => {
-  const location = useLocation();
+const menuItems = [
+  { name: 'Dashboard', path: '/user/dashboard', icon: LayoutDashboard },
+  { name: 'My bookings', path: '/user/bookings', icon: Calendar },
+  { name: 'My invoices', path: '/user/invoices', icon: FileText },
+  { name: 'Notifications', path: '/user/notifications', icon: Bell },
+  { name: 'My profile', path: '/user/profile', icon: User },
+];
 
-  const menuItems = [
-    { name: 'Dashboard', path: '/user/dashboard', icon: LayoutDashboard },
-    { name: 'My Bookings', path: '/user/bookings', icon: Calendar },
-    { name: 'My Invoices', path: '/user/invoices', icon: FileText },
-    { name: 'Notifications', path: '/user/notifications', icon: Bell },
-    { name: 'My Profile', path: '/user/profile', icon: User },
-  ];
-
-  const isActive = (path) => location.pathname === path;
-
-  return (
-    <aside className="w-full lg:w-64 flex-shrink-0">
-      <nav className="bg-white rounded-2xl border p-2 space-y-1 shadow-sm" style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)' }}>
-        {menuItems.map((item) => (
-          <Link
-            key={item.name}
-            to={item.path}
-            className={`flex items-center justify-between p-3 rounded-xl transition-all group ${
-              isActive(item.path)
-                ? 'bg-blue-600 text-white shadow-lg shadow-blue-100'
-                : 'hover:bg-gray-50'
-            }`}
-            style={{ 
-              backgroundColor: isActive(item.path) ? 'var(--accent-color)' : 'transparent',
-              color: isActive(item.path) ? 'white' : 'var(--text-color)'
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <item.icon size={20} className={isActive(item.path) ? 'text-white' : 'opacity-60 group-hover:opacity-100'} />
-              <span className="font-bold text-sm">{item.name}</span>
-            </div>
-            <ChevronRight 
-              size={16} 
-              className={`transition-transform ${isActive(item.path) ? 'translate-x-0 opacity-100' : '-translate-x-2 opacity-0 group-hover:translate-x-0 group-hover:opacity-100'}`} 
-            />
-          </Link>
-        ))}
-      </nav>
-    </aside>
-  );
-};
+/** Horizontal scroller on mobile, vertical rail from lg. */
+const UserAccountSidebar = () => (
+  <aside className="w-full shrink-0 lg:w-60">
+    <nav aria-label="Account" className="flex gap-1 overflow-x-auto rounded-card border border-line bg-surface p-1.5 shadow-xs lg:flex-col lg:overflow-visible">
+      {menuItems.map((item) => (
+        <NavLink
+          key={item.path}
+          to={item.path}
+          className={({ isActive }) =>
+            cx(
+              'flex h-11 shrink-0 items-center gap-3 rounded-control px-3.5 text-sm font-medium whitespace-nowrap transition-colors',
+              isActive ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink'
+            )
+          }
+        >
+          <item.icon size={18} aria-hidden="true" />
+          {item.name}
+        </NavLink>
+      ))}
+    </nav>
+  </aside>
+);
 
 export default UserAccountSidebar;

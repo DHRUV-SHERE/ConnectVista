@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Lock, Eye, EyeOff, Loader2, CheckCircle2 } from 'lucide-react';
+import { Lock, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
 import authService from '../../services/authService';
 import toast from 'react-hot-toast';
+import AuthShell from '../../components/Common/AuthShell';
+import { Button, Input } from '../../components/ui';
 
 const ResetPassword = () => {
   const { token } = useParams();
@@ -35,7 +37,7 @@ const ResetPassword = () => {
         }, 3000);
       }
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Invalid or expired token');
+      toast.error(error.userMessage || error.response?.data?.message || 'Invalid or expired token');
     } finally {
       setLoading(false);
     }
@@ -43,105 +45,67 @@ const ResetPassword = () => {
 
   if (isSuccess) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-        <div className="max-w-md w-full text-center space-y-6 bg-white p-8 rounded-2xl shadow-xl border border-gray-100">
-          <div className="flex justify-center">
-            <div className="bg-green-100 p-3 rounded-full">
-              <CheckCircle2 className="h-12 w-12 text-green-600" />
-            </div>
-          </div>
-          <h2 className="text-3xl font-bold text-gray-900">Success!</h2>
-          <p className="text-gray-600">
-            Your password has been reset successfully. Redirecting you to login...
-          </p>
-          <div className="pt-4">
-            <Link 
-              to="/login" 
-              className="w-full bg-blue-600 text-white py-3 px-4 rounded-xl font-semibold hover:bg-blue-700 transition-all flex items-center justify-center shadow-lg shadow-blue-200"
-            >
-              Login Now
-            </Link>
-          </div>
+      <AuthShell aside={false} hideTitle title="Password reset" seo={{ title: 'Password reset', noindex: true }}>
+        <div className="rounded-panel border border-line bg-surface p-8 text-center shadow-md">
+          <span className="mx-auto grid size-14 place-items-center rounded-full bg-success-soft text-success">
+            <CheckCircle2 size={28} aria-hidden="true" />
+          </span>
+          <h1 className="mt-5 font-display text-h2 font-bold text-ink">Password updated</h1>
+          <p className="mt-3 text-ink-2">Your password has been reset successfully. Redirecting you to login...</p>
+          <Button as={Link} to="/login" size="lg" fullWidth className="mt-6">Log in now</Button>
         </div>
-      </div>
+      </AuthShell>
     );
   }
 
+  const toggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword(!showPassword)}
+      aria-label={showPassword ? 'Hide passwords' : 'Show passwords'}
+      aria-pressed={showPassword}
+      className="grid size-9 place-items-center rounded-control text-ink-3 hover:bg-surface-2 hover:text-ink cursor-pointer"
+    >
+      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+    </button>
+  );
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4 py-12">
-      <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
-        <div className="p-8">
-          <div className="mb-8">
-            <h2 className="text-3xl font-bold text-gray-900 mb-2">Reset Password</h2>
-            <p className="text-gray-600">Enter your new password below.</p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2">
-                New Password
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Lock className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full pl-10 pr-10 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder-gray-400"
-                  placeholder="At least 6 characters"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
-                >
-                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="confirmPassword" className="block text-sm font-medium text-gray-700 mb-2">
-                Confirm New Password
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Lock className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="confirmPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder-gray-400"
-                  placeholder="Repeat your password"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-blue-600 text-white py-3 px-4 rounded-xl font-semibold hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center shadow-lg shadow-blue-200"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-5 w-5 mr-2 animate-spin" />
-                  Resetting Password...
-                </>
-              ) : (
-                'Update Password'
-              )}
-            </button>
-          </form>
-        </div>
-      </div>
-    </div>
+    <AuthShell
+      aside={false}
+      title="Reset your password"
+      subtitle="Choose a new password for your account."
+      seo={{ title: 'Reset password', noindex: true }}
+    >
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <Input
+          label="New password"
+          id="password"
+          type={showPassword ? 'text' : 'password'}
+          required
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="At least 6 characters"
+          iconLeft={<Lock size={18} aria-hidden="true" />}
+          iconRight={toggle}
+        />
+        <Input
+          label="Confirm password"
+          id="confirmPassword"
+          type={showPassword ? 'text' : 'password'}
+          required
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          placeholder="Repeat your password"
+          iconLeft={<Lock size={18} aria-hidden="true" />}
+        />
+        <Button type="submit" size="lg" fullWidth loading={loading}>
+          {loading ? 'Resetting...' : 'Reset password'}
+        </Button>
+      </form>
+    </AuthShell>
   );
 };
 

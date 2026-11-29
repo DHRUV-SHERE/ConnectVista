@@ -1,6 +1,4 @@
-import { motion } from "framer-motion";
-import { Link } from "react-router-dom";
-import { ArrowLeft, FileText, Calendar, Shield, Users, AlertCircle } from "lucide-react";
+import LegalPage from "../../components/Common/LegalPage";
 
 export default function TermsOfService() {
   const lastUpdated = "March 19, 2026";
@@ -148,124 +146,13 @@ export default function TermsOfService() {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-blue-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-4xl mx-auto">
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8"
-        >
-          <Link
-            to="/"
-            className="inline-flex items-center text-sky-600 hover:text-sky-700 mb-6 group"
-          >
-            <ArrowLeft className="mr-2 group-hover:-translate-x-1 transition-transform" size={20} />
-            Back to Home
-          </Link>
-
-          <div className="bg-white rounded-2xl shadow-xl p-8 border-t-4 border-sky-500">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="p-3 bg-sky-100 rounded-xl">
-                <FileText className="text-sky-600" size={32} />
-              </div>
-              <div>
-                <h1 className="text-4xl font-bold text-gray-900">
-                  Terms of Service
-                </h1>
-                <p className="text-gray-600 flex items-center gap-2 mt-2">
-                  <Calendar size={16} />
-                  Last Updated: {lastUpdated}
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-sky-50 border-l-4 border-sky-500 p-4 rounded-r-xl">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="text-sky-600 flex-shrink-0 mt-0.5" size={20} />
-                <p className="text-sm text-gray-700">
-                  Please read these terms carefully before using ConnectVista. By using our platform, you agree to be bound by these terms.
-                </p>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Table of Contents */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="bg-white rounded-2xl shadow-lg p-6 mb-8"
-        >
-          <h2 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <Shield size={20} className="text-sky-600" />
-            Table of Contents
-          </h2>
-          <div className="grid md:grid-cols-2 gap-2">
-            {sections.map((section, index) => (
-              <a
-                key={index}
-                href={`#section-${index}`}
-                className="text-sm text-sky-600 hover:text-sky-700 hover:underline"
-              >
-                {section.title}
-              </a>
-            ))}
-          </div>
-        </motion.div>
-
-        {/* Content Sections */}
-        <div className="space-y-6">
-          {sections.map((section, index) => (
-            <motion.div
-              key={index}
-              id={`section-${index}`}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 + index * 0.05 }}
-              className="bg-white rounded-xl shadow-lg p-6 hover:shadow-xl transition-shadow"
-            >
-              <h2 className="text-xl font-bold text-gray-900 mb-3">
-                {section.title}
-              </h2>
-              <p className="text-gray-700 whitespace-pre-line leading-relaxed">
-                {section.content}
-              </p>
-            </motion.div>
-          ))}
-        </div>
-
-        {/* Footer CTA */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-          className="mt-12 bg-gradient-to-r from-sky-500 to-blue-600 rounded-2xl shadow-xl p-8 text-white text-center"
-        >
-          <Users size={48} className="mx-auto mb-4" />
-          <h3 className="text-2xl font-bold mb-2">Questions about our Terms?</h3>
-          <p className="mb-6 opacity-90">
-            Our support team is here to help you understand our policies
-          </p>
-          <Link
-            to="/contact"
-            className="inline-block bg-white text-sky-600 px-8 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors"
-          >
-            Contact Support
-          </Link>
-        </motion.div>
-
-        {/* Print Button */}
-        <div className="mt-6 text-center">
-          <button
-            onClick={() => window.print()}
-            className="text-gray-600 hover:text-gray-900 text-sm underline"
-          >
-            Print this document
-          </button>
-        </div>
-      </div>
-    </div>
+    <LegalPage
+      title="Terms of Service"
+      description="The terms that govern your use of the ConnectVista service marketplace."
+      intro="Please read these terms carefully before using ConnectVista. By using our platform, you agree to be bound by them."
+      lastUpdated={lastUpdated}
+      sections={sections}
+      cta={{ title: "Questions about our Terms?", text: "Our support team is here to help you understand our policies.", to: "/contact", label: "Contact support" }}
+    />
   );
 }

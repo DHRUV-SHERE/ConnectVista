@@ -1,69 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Replace https://connectvista.vercel.app with your real domain (see DEPLOYMENT.md). -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <!-- Homepage -->
-  <url>
-    <loc>https://connectvista.com/</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>1.0</priority>
-  </url>
-  
-  <!-- Public Pages -->
-  <url>
-    <loc>https://connectvista.com/about</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  
-  <url>
-    <loc>https://connectvista.com/contact</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  
-  <!-- Legal Pages -->
-  <url>
-    <loc>https://connectvista.com/terms</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.5</priority>
-  </url>
-  
-  <url>
-    <loc>https://connectvista.com/privacy</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.5</priority>
-  </url>
-  
-  <url>
-    <loc>https://connectvista.com/refund</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.5</priority>
-  </url>
-  
-  <url>
-    <loc>https://connectvista.com/cookies</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.5</priority>
-  </url>
-  
-  <!-- Auth Pages -->
-  <url>
-    <loc>https://connectvista.com/login</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  
-  <url>
-    <loc>https://connectvista.com/signup</loc>
-    <lastmod>2026-03-19</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.9</priority>
-  </url>
+  <url><loc>https://connectvista.vercel.app/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+  <url><loc>https://connectvista.vercel.app/about</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://connectvista.vercel.app/contact</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://connectvista.vercel.app/signup</loc><changefreq>yearly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://connectvista.vercel.app/user/signup</loc><changefreq>yearly</changefreq><priority>0.5</priority></url>
+  <url><loc>https://connectvista.vercel.app/service-provider/signup</loc><changefreq>yearly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://connectvista.vercel.app/login</loc><changefreq>yearly</changefreq><priority>0.5</priority></url>
+  <url><loc>https://connectvista.vercel.app/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://connectvista.vercel.app/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://connectvista.vercel.app/refund</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://connectvista.vercel.app/cookies</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
 </urlset>

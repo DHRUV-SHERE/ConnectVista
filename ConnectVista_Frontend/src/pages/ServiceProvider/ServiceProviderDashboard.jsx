@@ -1,698 +1,356 @@
-"use client";
-import { useState, useMemo, lazy, Suspense, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { 
-  TrendingUp, Users, Calendar, Star, DollarSign, ArrowUpRight, ArrowDownRight, 
-  Wrench, Clock, CheckCircle, AlertCircle, MoreVertical, Download, Filter,
-  Search, ChevronRight, TrendingDown, Eye, Edit, Trash2, RefreshCw, BarChart3, Wallet, HelpCircle
+import { useState, useMemo, useEffect, useCallback, useRef, lazy, Suspense, memo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Wrench, Calendar, Wallet, IndianRupee, RefreshCw, Search, ChevronRight, Star, MessageSquare,
+  Headset, FileText, ShieldCheck, Inbox, AlertTriangle, ArrowRight,
 } from 'lucide-react';
-import { serviceAPI } from '../../services/serviceAPI';
-import { walletAPI } from '../../services/walletAPI';
 import toast from 'react-hot-toast';
-import { useNavigate } from 'react-router-dom';
+import { serviceAPI } from '../../services/serviceAPI';
+import { providerBookingsAPI } from '../../services/providerBookingsAPI';
+import { walletAPI } from '../../services/walletAPI';
+import { useAuth } from '../../contexts/AuthContext';
 import NeedSupportModal from '../../components/NeedSupportModal';
+import { Button, Card, Badge, Select, Skeleton, EmptyState, PageHeader, StatCard } from '../../components/ui';
+import { BOOKING_STATUS, inr } from '../../components/ServiceProvider/providerUtils';
 
-// Lazy load charts for better performance
-const PerformanceChart = lazy(() => import('../../components/Service Provider/PerformanceChart'));
-const RevenueChart = lazy(() => import('../../components/Service Provider/RevenueChart'));
+// recharts is heavy: loaded only when this page renders charts
+const PerformanceChart = lazy(() => import('../../components/ServiceProvider/PerformanceChart'));
+const RevenueChart = lazy(() => import('../../components/ServiceProvider/RevenueChart'));
 
-// Loading fallback for charts
-const ChartLoadingFallback = () => (
-  <div className="h-[300px] flex items-center justify-center">
-    <div className="text-center">
-      <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2" 
-        style={{ borderColor: 'var(--accent-color)' }} />
-      <p className="mt-2" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-        Loading chart...
-      </p>
-    </div>
-  </div>
-);
+const ChartSkeleton = () => <Skeleton className="h-[280px] w-full" />;
 
-// Service Status Badge Component
-const ServiceStatusBadge = ({ status }) => {
-  const statusConfig = {
-    pending: {
-      label: 'Pending',
-      bgColor: 'var(--warning-light)',
-      textColor: 'var(--warning-dark)',
-      icon: <Clock size={14} />
-    },
-    confirmed: {
-      label: 'Confirmed',
-      bgColor: 'var(--info-light)',
-      textColor: 'var(--info-dark)',
-      icon: <CheckCircle size={14} />
-    },
-    'in-progress': {
-      label: 'In Progress',
-      bgColor: 'var(--processing-light)',
-      textColor: 'var(--processing-dark)',
-      icon: <AlertCircle size={14} />
-    },
-    completed: {
-      label: 'Completed',
-      bgColor: 'var(--success-light)',
-      textColor: 'var(--success-dark)',
-      icon: <CheckCircle size={14} />
-    },
-    cancelled: {
-      label: 'Cancelled',
-      bgColor: 'var(--error-light)',
-      textColor: 'var(--error-dark)',
-      icon: <AlertCircle size={14} />
-    }
-  };
+const DAY = 86400000;
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  const config = statusConfig[status] || statusConfig.pending;
-
-  return (
-    <div 
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium"
-      style={{
-        backgroundColor: config.bgColor,
-        color: config.textColor
-      }}
-    >
-      {config.icon}
-      <span>{config.label}</span>
-    </div>
-  );
+/** Analytics query for the performance chart's range selector. */
+function rangeParams(range) {
+  const now = new Date();
+  if (range === 'week') return { from: ymd(new Date(now.getTime() - 6 * DAY)), to: ymd(now), granularity: 'day' };
+  if (range === 'month') return { from: ymd(new Date(now.getTime() - 27 * DAY)), to: ymd(now), granularity: 'week' };
+  return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 2, 1)), to: ymd(now), granularity: 'month' };
+}
+const REVENUE_PARAMS = () => {
+  const now = new Date();
+  return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 5, 1)), to: ymd(now), granularity: 'month' };
 };
 
-// Stat Card Component
-const StatCard = ({ title, value, change, trend, icon: Icon }) => (
-  <motion.div
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: 0.3 }}
-    className="rounded-xl border p-5 hover:shadow-lg transition-all duration-300"
-    style={{
-      backgroundColor: 'var(--card-bg)',
-      borderColor: 'var(--border-color)'
-    }}
-  >
-    <div className="flex items-center justify-between mb-4">
-      <p className="text-base font-medium" style={{ color: 'var(--text-color)', opacity: 0.8 }}>
-        {title}
-      </p>
-      <Icon size={18} style={{ opacity: 0.8, color: 'var(--accent-color)' }} />
-    </div>
-    
-    <div className="space-y-2">
-      <p className="text-2xl font-bold" style={{ color: 'var(--text-color)' }}>
-        {value}
-      </p>
-      
-      <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1">
-          {trend === 'up' ? (
-            <ArrowUpRight size={16} style={{ color: '#10b981' }} />
-          ) : (
-            <ArrowDownRight size={16} style={{ color: '#ef4444' }} />
-          )}
-          <span 
-            className="text-sm font-medium"
-            style={{ color: trend === 'up' ? '#10b981' : '#ef4444' }}
-          >
-            {change}
+const seriesLabel = (date, g) => {
+  const d = new Date(`${date}T00:00:00`);
+  if (g === 'month') return d.toLocaleDateString('en-IN', { month: 'short' });
+  if (g === 'week') return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return d.toLocaleDateString('en-IN', { weekday: 'short' });
+};
+
+const parseChange = (s) => {
+  const n = parseFloat(String(s || '').replace('%', ''));
+  return Number.isFinite(n) ? Math.round(n * 10) / 10 : undefined;
+};
+
+const StatusBadge = ({ status }) => {
+  const c = BOOKING_STATUS[status] || { label: status || 'Unknown', tone: 'neutral' };
+  return <Badge tone={c.tone} dot>{c.label}</Badge>;
+};
+
+const RecentRow = memo(function RecentRow({ s, onOpen }) {
+  return (
+    <tr className="border-t border-line transition-colors hover:bg-surface-2/60">
+      <td className="py-3.5 pl-5 pr-3 font-medium text-ink">{s.customer}</td>
+      <td className="px-3 py-3.5 text-ink-2">{s.service}</td>
+      <td className="px-3 py-3.5 text-ink-2 tnum whitespace-nowrap">{s.date} · {s.time}</td>
+      <td className="px-3 py-3.5"><StatusBadge status={s.status} /></td>
+      <td className="tnum px-3 py-3.5 text-right font-semibold text-ink">{s.amount}</td>
+      <td className="py-3.5 pl-1 pr-4 text-right">
+        <Button size="sm" variant="ghost" onClick={onOpen} aria-label={`Open booking for ${s.customer}`}>
+          <ChevronRight size={16} />
+        </Button>
+      </td>
+    </tr>
+  );
+});
+
+const RecentCard = memo(function RecentCard({ s, onOpen }) {
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="flex w-full flex-col gap-2 border-t border-line px-4 py-3.5 text-left hover:bg-surface-2/60">
+        <span className="flex items-start justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate font-semibold text-ink">{s.customer}</span>
+            <span className="block truncate text-sm text-ink-2">{s.service}</span>
           </span>
-        </div>
-        <span className="text-xs" style={{ color: 'var(--text-color)', opacity: 0.6 }}>
-          vs last month
+          <span className="tnum shrink-0 font-semibold text-ink">{s.amount}</span>
         </span>
-      </div>
-    </div>
-  </motion.div>
-);
-
-// Quick Action Button Component
-const QuickActionButton = ({ icon: Icon, label, onClick, variant = 'default' }) => {
-  const variants = {
-    default: {
-      bg: 'var(--card-bg)',
-      border: 'var(--border-color)',
-      color: 'var(--text-color)',
-      hover: 'var(--hover-bg)'
-    },
-    primary: {
-      bg: 'var(--accent-color)',
-      border: 'var(--accent-color)',
-      color: 'white',
-      hover: 'var(--accent-dark)'
-    }
-  };
-
-  const style = variants[variant];
-
-  return (
-    <button
-      onClick={onClick}
-      className="group flex flex-col items-center gap-2 p-4 rounded-xl border transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]"
-      style={{
-        backgroundColor: style.bg,
-        borderColor: style.border,
-        color: style.color
-      }}
-    >
-      <Icon size={24} className="transition-transform group-hover:scale-110" />
-      <span className="text-sm font-medium">{label}</span>
-    </button>
+        <span className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-3">
+          <span className="tnum">{s.date} · {s.time}</span>
+          <StatusBadge status={s.status} />
+        </span>
+      </button>
+    </li>
   );
-};
+});
 
-// Service Card Component
-const ServiceCard = ({ service, onView, onEdit, onDelete }) => {
-  return (
-    <div 
-      className="rounded-xl border p-4 hover:shadow-lg transition-all duration-300 group"
-      style={{
-        backgroundColor: 'var(--card-bg)',
-        borderColor: 'var(--border-color)'
-      }}
-    >
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-        {/* Left Section */}
-        <div className="flex-1 space-y-3">
-          <div className="flex items-start justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <ServiceStatusBadge status={service.status} />
-                <span className="font-semibold" style={{ color: 'var(--text-color)' }}>
-                  {service.customer}
-                </span>
-              </div>
-              <h4 className="text-base font-medium" style={{ color: 'var(--text-color)' }}>
-                {service.service}
-              </h4>
-            </div>
-            
-            {/* Action Menu - Desktop */}
-            <div className="hidden sm:block opacity-0 group-hover:opacity-100 transition-opacity">
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => onView(service)}
-                  className="p-1.5 rounded hover:opacity-80 transition"
-                  style={{ color: 'var(--text-color)', backgroundColor: 'var(--hover-bg)' }}
-                  title="View Details"
-                >
-                  <Eye size={16} />
-                </button>
-                <button
-                  onClick={() => onEdit(service)}
-                  className="p-1.5 rounded hover:opacity-80 transition"
-                  style={{ color: 'var(--text-color)', backgroundColor: 'var(--hover-bg)' }}
-                  title="Edit Service"
-                >
-                  <Edit size={16} />
-                </button>
-                <button
-                  onClick={() => onDelete(service)}
-                  className="p-1.5 rounded hover:opacity-80 transition"
-                  style={{ color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)' }}
-                  title="Delete Service"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
-          </div>
-          
-          <div className="flex flex-wrap items-center gap-4 text-sm">
-            <div className="flex items-center gap-1" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-              <Calendar size={14} />
-              <span>{service.date}</span>
-            </div>
-            <div className="flex items-center gap-1" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-              <Clock size={14} />
-              <span>{service.time}</span>
-            </div>
-          </div>
-        </div>
-        
-        {/* Right Section */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between sm:justify-end gap-3">
-          <div className="text-right">
-            <p className="text-lg font-bold" style={{ color: 'var(--accent-color)' }}>
-              {service.amount}
-            </p>
-            <p className="text-xs" style={{ color: 'var(--text-color)', opacity: 0.6 }}>
-              Service Fee
-            </p>
-          </div>
-          
-          {/* Action Menu - Mobile */}
-          <div className="sm:hidden flex items-center gap-1">
-            <button
-              onClick={() => onView(service)}
-              className="p-1.5 rounded hover:opacity-80 transition"
-              style={{ color: 'var(--text-color)', backgroundColor: 'var(--hover-bg)' }}
-              title="View Details"
-            >
-              <Eye size={16} />
-            </button>
-            <button
-              onClick={() => onEdit(service)}
-              className="p-1.5 rounded hover:opacity-80 transition"
-              style={{ color: 'var(--text-color)', backgroundColor: 'var(--hover-bg)' }}
-              title="Edit Service"
-            >
-              <Edit size={16} />
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
+const ACTIONS = [
+  { icon: Calendar, label: 'Bookings', to: '/service-provider/bookings' },
+  { icon: MessageSquare, label: 'Messages', to: '/service-provider/chat' },
+  { icon: Star, label: 'Reviews', to: '/service-provider/reviews' },
+  { icon: FileText, label: 'Invoices', to: '/service-provider/invoices' },
+  { icon: Wallet, label: 'Earnings', to: '/service-provider/wallet' },
+];
 
 const ProviderDashboard = () => {
   const navigate = useNavigate();
+  const { profile, user } = useAuth();
   const [timeRange, setTimeRange] = useState('week');
+  const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   const [dashboardStats, setDashboardStats] = useState(null);
-  const [recentServicesData, setRecentServicesData] = useState([]);
+  const [recent, setRecent] = useState([]);
+  const [perfSeries, setPerfSeries] = useState(null);
+  const [revSeries, setRevSeries] = useState(null);
+  const [chartsLoading, setChartsLoading] = useState(true);
   const [walletBalance, setWalletBalance] = useState(0);
-  const [showSupportModal, setShowSupportModal] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
+  const alive = useRef(true);
 
-  const fetchDashboardData = async (showRefresh = false) => {
+  const load = useCallback(async (isRefresh = false) => {
     try {
-      if (showRefresh) setIsRefreshing(true);
-      else setLoading(true);
-
+      if (isRefresh) setRefreshing(true); else setLoading(true);
+      setError(false);
       const [statsRes, servicesRes, walletRes] = await Promise.all([
         serviceAPI.getProviderDashboardStats(),
         serviceAPI.getRecentServices(),
-        walletAPI.getWalletDetails()
+        walletAPI.getWalletDetails(),
       ]);
-
+      if (!alive.current) return;
       if (statsRes.success) setDashboardStats(statsRes.data);
-      if (servicesRes.success) setRecentServicesData(servicesRes.data);
+      if (servicesRes.success) setRecent(servicesRes.data);
       if (walletRes.success) setWalletBalance(walletRes.data.walletBalance);
-
-    } catch (error) {
-      console.error('Error fetching dashboard data:', error);
-      toast.error('Failed to load dashboard data');
+    } catch (e) {
+      console.error('Error fetching dashboard data:', e);
+      if (alive.current) { setError(true); toast.error('Failed to load dashboard data'); }
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (alive.current) { setLoading(false); setRefreshing(false); }
     }
-  };
-
-  useEffect(() => {
-    fetchDashboardData();
   }, []);
 
-  // Memoized stats data
-  const stats = useMemo(() => [
-    {
-      title: 'Total Services',
-      value: dashboardStats?.totalServices?.value || '0',
-      change: dashboardStats?.totalServices?.change || '+0%',
-      trend: dashboardStats?.totalServices?.trend || 'up',
-      icon: Wrench,
-      tooltip: 'Total services provided this month'
-    },
-    {
-      title: 'Active Bookings',
-      value: dashboardStats?.activeBookings?.value || '0',
-      change: dashboardStats?.activeBookings?.change || '+0%',
-      trend: dashboardStats?.activeBookings?.trend || 'up',
-      icon: Calendar,
-      tooltip: 'Currently active bookings'
-    },
-    {
-      title: 'Wallet Balance',
-      value: `₹${walletBalance.toLocaleString()}`,
-      change: walletBalance < 100 ? 'Low Balance' : 'Available',
-      trend: walletBalance < 100 ? 'down' : 'up',
-      icon: Wallet,
-      tooltip: 'Prepaid credit for cash payments'
-    },
-    {
-      title: 'Monthly Revenue',
-      value: dashboardStats?.monthlyRevenue?.value || '₹0',
-      change: dashboardStats?.monthlyRevenue?.change || '+0%',
-      trend: dashboardStats?.monthlyRevenue?.trend || 'up',
-      icon: DollarSign,
-      tooltip: 'Revenue generated this month'
-    },
-  ], [dashboardStats, walletBalance]);
+  // revenue chart: analytics for the last 6 months, refreshed with the dashboard
+  const loadRevenue = useCallback(async () => {
+    try {
+      const res = await providerBookingsAPI.analytics(REVENUE_PARAMS());
+      if (alive.current && res?.success) setRevSeries(res.data.series || []);
+    } catch { if (alive.current) setRevSeries([]); }
+  }, []);
 
-  // Performance data with memoization (Placeholder - can be made dynamic later)
-  const performanceData = useMemo(() => [
-    { name: 'Mon', completed: 8, pending: 2 },
-    { name: 'Tue', completed: 12, pending: 1 },
-    { name: 'Wed', completed: 6, pending: 3 },
-    { name: 'Thu', completed: 14, pending: 0 },
-    { name: 'Fri', completed: 10, pending: 2 },
-    { name: 'Sat', completed: 7, pending: 1 },
-    { name: 'Sun', completed: 4, pending: 0 },
-  ], []);
+  // performance chart: analytics for the selected range
+  const loadPerf = useCallback(async (range, isRefresh = false) => {
+    if (!isRefresh) setChartsLoading(true);
+    const params = rangeParams(range);
+    try {
+      const res = await providerBookingsAPI.analytics(params);
+      if (alive.current && res?.success) {
+        setPerfSeries((res.data.series || []).map((p) => ({
+          name: seriesLabel(p.date, params.granularity),
+          completed: p.completed || 0,
+          booked: p.bookings || 0,
+        })));
+      }
+    } catch { if (alive.current) setPerfSeries([]); }
+    finally { if (alive.current) setChartsLoading(false); }
+  }, []);
 
-  // Revenue data with memoization (Placeholder - can be made dynamic later)
-  const revenueData = useMemo(() => [
-    { name: 'Jan', revenue: 5200 },
-    { name: 'Feb', revenue: 6800 },
-    { name: 'Mar', revenue: 4500 },
-    { name: 'Apr', revenue: 7200 },
-    { name: 'May', revenue: 6100 },
-    { name: 'Jun', revenue: 8240 },
-  ], []);
+  useEffect(() => { loadPerf(timeRange); }, [timeRange, loadPerf]);
+  useEffect(() => { loadRevenue(); }, [loadRevenue]);
 
-  // Recent services data
-  const recentServices = useMemo(() => recentServicesData, [recentServicesData]);
+  useEffect(() => {
+    alive.current = true;
+    load();
+    return () => { alive.current = false; };
+  }, [load]);
 
-  // Quick actions
-  const quickActions = [
-    { icon: Users, label: 'Manage Clients', variant: 'default', path: '/service-provider/bookings' },
-    { icon: Calendar, label: 'Schedule', variant: 'primary', path: '/service-provider/bookings' },
-    { icon: Star, label: 'Reviews', variant: 'default', path: '/service-provider/reviews' },
-    { icon: BarChart3, label: 'Analytics', variant: 'default', path: '/service-provider/revenue' },
-    { icon: HelpCircle, label: 'Need Support', variant: 'default', action: 'support' },
-  ];
+  // debounce search
+  useEffect(() => {
+    const t = setTimeout(() => setSearchQuery(searchInput.trim().toLowerCase()), 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
-  // Filter services based on search and status
-  const filteredServices = useMemo(() => {
-    return recentServices.filter(service => {
-      const matchesSearch = searchQuery === '' || 
-        service.customer.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        service.service.toLowerCase().includes(searchQuery.toLowerCase());
-      
-      const matchesStatus = statusFilter === 'all' || service.status === statusFilter;
-      
-      return matchesSearch && matchesStatus;
-    });
-  }, [recentServices, searchQuery, statusFilter]);
+  const stats = useMemo(() => {
+    const s = dashboardStats;
+    return [
+      { label: 'Completed services', value: s?.totalServices?.value ?? 0, icon: Wrench, trend: parseChange(s?.totalServices?.change), hint: 'vs last month' },
+      { label: 'Active bookings', value: s?.activeBookings?.value ?? 0, icon: Calendar, trend: parseChange(s?.activeBookings?.change), hint: 'vs last month' },
+      { label: 'Wallet balance', value: inr(walletBalance), icon: Wallet, hint: walletBalance < 100 ? 'Low: top up to accept cash jobs' : 'Available for platform fees' },
+      { label: 'Revenue this month', value: s?.monthlyRevenue?.value ?? '₹0', icon: IndianRupee, trend: parseChange(s?.monthlyRevenue?.change), hint: 'vs last month' },
+    ];
+  }, [dashboardStats, walletBalance]);
 
-  // Handle refresh
-  const handleRefresh = () => {
-    fetchDashboardData(true);
-  };
+  const performance = perfSeries || [];
+  const revenue = useMemo(() => (revSeries || []).map((p) => ({ name: seriesLabel(p.date, 'month'), revenue: p.earnings || 0 })), [revSeries]);
+  const hasPerfData = performance.some((p) => p.booked > 0 || p.completed > 0);
+  const hasRevenueData = revenue.some((p) => p.revenue > 0);
 
-  // Handle service actions
-  const handleViewService = (service) => {
-    navigate('/service-provider/bookings');
-  };
+  const filtered = useMemo(
+    () => recent.filter((s) =>
+      (statusFilter === 'all' || s.status === statusFilter) &&
+      (!searchQuery || `${s.customer} ${s.service}`.toLowerCase().includes(searchQuery))),
+    [recent, searchQuery, statusFilter]
+  );
 
-  const handleEditService = (service) => {
-    navigate('/service-provider/bookings');
-  };
+  const goBookings = useCallback(() => navigate('/service-provider/bookings'), [navigate]);
 
-  const handleDeleteService = (service) => {
-    // In dynamic mode, we just refer to bookings page
-    navigate('/service-provider/bookings');
-  };
-
-  // Export data
-  const handleExportData = () => {
-    console.log('Exporting data...');
-    // Export logic here
-  };
+  const firstName = (profile?.businessName || user?.name || '').split(' ')[0];
+  const verified = !!profile?.isVerified;
+  const pendingVerification = profile?.verificationStatus === 'pending';
 
   return (
-    <div 
-      className="min-h-screen p-4 sm:p-6 lg:p-8 space-y-6 lg:space-y-8"
-      style={{
-        backgroundColor: 'var(--background)',
-        color: 'var(--text-color)'
-      }}
-    >
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl sm:text-3xl font-bold">Service Dashboard</h1>
-            <button
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-              className="p-1.5 rounded-full border transition hover:opacity-80 disabled:opacity-50"
-              style={{
-                borderColor: 'var(--border-color)',
-                backgroundColor: 'var(--card-bg)'
-              }}
-              title="Refresh Data"
-            >
-              <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''} />
-            </button>
-          </div>
-          <p className="text-base" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-            Welcome back! Here's your service performance overview.
-          </p>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleExportData}
-            className="hidden sm:flex items-center gap-2 px-4 py-2.5 rounded-lg border transition hover:opacity-80"
-            style={{
-              borderColor: 'var(--border-color)',
-              backgroundColor: 'var(--card-bg)'
-            }}
-          >
-            <Download size={18} />
-            <span className="font-medium">Export</span>
-          </button>
-          
-          <button
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg transition"
-            style={{
-              backgroundColor: 'var(--accent-color)',
-              color: 'white'
-            }}
-          >
-            <TrendingUp size={18} />
-            <span className="font-medium">Generate Report</span>
-          </button>
-        </div>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={firstName ? `Welcome back, ${firstName}` : 'Dashboard'}
+        description="Bookings, earnings and what needs your attention today."
+        actions={
+          <>
+            <Button variant="secondary" size="sm" iconLeft={<Headset size={16} />} onClick={() => setShowSupport(true)}>Support</Button>
+            <Button variant="secondary" size="sm" loading={refreshing} iconLeft={<RefreshCw size={16} />} onClick={() => { load(true); loadPerf(timeRange, true); loadRevenue(); }}>Refresh</Button>
+          </>
+        }
+        className="mb-0!"
+      />
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat) => (
-          <StatCard key={stat.title} {...stat} />
-        ))}
-      </div>
-
-      {/* Charts Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Performance Chart */}
-        <div 
-          className="rounded-xl border p-5"
-          style={{
-            backgroundColor: 'var(--card-bg)',
-            borderColor: 'var(--border-color)'
-          }}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <h3 className="text-lg font-semibold">Weekly Performance</h3>
-            <select
-              value={timeRange}
-              onChange={(e) => setTimeRange(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border text-sm"
-              style={{
-                backgroundColor: 'var(--bg-color)',
-                borderColor: 'var(--border-color)',
-                color: 'var(--text-color)'
-              }}
-            >
-              <option value="week">This Week</option>
-              <option value="month">This Month</option>
-              <option value="quarter">This Quarter</option>
-            </select>
-          </div>
-          
-          <Suspense fallback={<ChartLoadingFallback />}>
-            <PerformanceChart data={performanceData} timeRange={timeRange} />
-          </Suspense>
-        </div>
-
-        {/* Revenue Chart */}
-        <div 
-          className="rounded-xl border p-5"
-          style={{
-            backgroundColor: 'var(--card-bg)',
-            borderColor: 'var(--border-color)'
-          }}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <h3 className="text-lg font-semibold">Monthly Revenue</h3>
-            <div className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-              <TrendingUp size={16} style={{ color: '#10b981' }} />
-              <span>+12.3% from last month</span>
+      {!verified && profile && (
+        <Card padding="sm" tone="brand" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <ShieldCheck size={20} className="mt-0.5 shrink-0 text-brand" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-ink">{pendingVerification ? 'Your verification is under review' : 'Verify your business to build trust'}</p>
+              <p className="text-sm text-ink-2">{pendingVerification ? 'We will notify you as soon as it is reviewed.' : 'Verified providers appear higher in search and win more bookings.'}</p>
             </div>
           </div>
-          
-          <Suspense fallback={<ChartLoadingFallback />}>
-            <RevenueChart data={revenueData} />
-          </Suspense>
-        </div>
-      </div>
+          <Button as={Link} to="/service-provider/verify" size="sm" iconRight={<ArrowRight size={16} />}>
+            {pendingVerification ? 'View status' : 'Start verification'}
+          </Button>
+        </Card>
+      )}
 
-      {/* Recent Services Section */}
-      <div 
-        className="rounded-xl border overflow-hidden"
-        style={{
-          backgroundColor: 'var(--card-bg)',
-          borderColor: 'var(--border-color)'
-        }}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 border-b"
-          style={{ borderColor: 'var(--border-color)' }}>
-          <h3 className="text-lg font-semibold">Recent Services</h3>
-          
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-            {/* Search */}
+      {error && !loading && (
+        <Card padding="sm" className="flex items-center justify-between gap-3 border-danger/40">
+          <p className="flex items-center gap-2 text-sm text-danger"><AlertTriangle size={16} aria-hidden="true" /> Some dashboard data could not be loaded.</p>
+          <Button size="sm" variant="secondary" onClick={() => load()}>Retry</Button>
+        </Card>
+      )}
+
+      <section aria-label="Key figures" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((s) => <StatCard key={s.label} loading={loading} {...s} />)}
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2" aria-label="Charts">
+        <Card>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-h3 font-semibold text-ink">Bookings</h2>
+              <p className="text-sm text-ink-3">Requests received vs completed</p>
+            </div>
+            <Select aria-label="Time range" value={timeRange} onChange={(e) => setTimeRange(e.target.value)} wrapperClassName="w-40" className="h-9! text-sm">
+              <option value="week">Last 7 days</option>
+              <option value="month">Last 4 weeks</option>
+              <option value="quarter">Last 3 months</option>
+            </Select>
+          </div>
+          {chartsLoading ? <ChartSkeleton /> : hasPerfData ? (
+            <Suspense fallback={<ChartSkeleton />}><PerformanceChart data={performance} /></Suspense>
+          ) : <p className="grid h-[280px] place-items-center text-sm text-ink-3">Bookings will appear here once you receive them.</p>}
+        </Card>
+        <Card>
+          <div className="mb-4">
+            <h2 className="text-h3 font-semibold text-ink">Revenue</h2>
+            <p className="text-sm text-ink-3">Net earnings from paid invoices, last 6 months</p>
+          </div>
+          {revSeries === null ? <ChartSkeleton /> : hasRevenueData ? (
+            <Suspense fallback={<ChartSkeleton />}><RevenueChart data={revenue} /></Suspense>
+          ) : <p className="grid h-[280px] place-items-center text-sm text-ink-3">Revenue will appear here after your first completed job.</p>}
+        </Card>
+      </section>
+
+      <Card padding="none" className="overflow-hidden">
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <h2 className="text-h3 font-semibold text-ink">Recent bookings</h2>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative">
-              <Search 
-                className="absolute left-3 top-1/2 transform -translate-y-1/2" 
-                size={18} 
-                style={{ opacity: 0.5 }}
-              />
+              <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
               <input
-                type="text"
-                placeholder="Search services..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 pr-4 py-2 rounded-lg border text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-color)',
-                  borderColor: 'var(--border-color)',
-                  color: 'var(--text-color)'
-                }}
+                type="search"
+                aria-label="Search recent bookings"
+                placeholder="Search customer or service"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                className="h-9 w-full rounded-control border border-line-strong bg-surface pl-9 pr-3 text-sm text-ink hover:border-ink-3 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/20 sm:w-60"
               />
             </div>
-            
-            {/* Filter */}
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-lg border text-sm"
-              style={{
-                backgroundColor: 'var(--bg-color)',
-                borderColor: 'var(--border-color)',
-                color: 'var(--text-color)'
-              }}
-            >
-              <option value="all">All Status</option>
-              <option value="pending">Pending</option>
-              <option value="confirmed">Confirmed</option>
-              <option value="in-progress">In Progress</option>
-              <option value="completed">Completed</option>
-            </select>
+            <Select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} wrapperClassName="sm:w-40" className="h-9! text-sm">
+              <option value="all">All statuses</option>
+              {Object.entries(BOOKING_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </Select>
           </div>
         </div>
-        
-        <div className="p-5 space-y-4">
-          {filteredServices.length > 0 ? (
-            filteredServices.map((service) => (
-              <ServiceCard
-                key={service.id}
-                service={service}
-                onView={handleViewService}
-                onEdit={handleEditService}
-                onDelete={handleDeleteService}
-              />
-            ))
-          ) : (
-            <div className="text-center py-12">
-              <div className="text-5xl mb-4" style={{ opacity: 0.3 }}>🔍</div>
-              <h4 className="text-lg font-semibold mb-2">No services found</h4>
-              <p style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-                {searchQuery ? 'Try adjusting your search' : 'No services available'}
-              </p>
-            </div>
-          )}
-        </div>
-        
-        <div className="p-5 border-t flex justify-between items-center"
-          style={{ borderColor: 'var(--border-color)' }}>
-          <p className="text-sm" style={{ color: 'var(--text-color)', opacity: 0.7 }}>
-            Showing {filteredServices.length} of {recentServices.length} services
-          </p>
-          <button 
-            onClick={() => navigate('/service-provider/bookings')}
-            className="flex items-center gap-1 text-sm font-medium transition hover:opacity-80"
-            style={{ color: 'var(--accent-color)' }}
-          >
-            View All Services
-            <ChevronRight size={16} />
-          </button>
-        </div>
-      </div>
 
-      {/* Quick Actions */}
-      <div 
-        className="rounded-xl border p-5"
-        style={{
-          backgroundColor: 'var(--card-bg)',
-          borderColor: 'var(--border-color)'
-        }}
-      >
-        <h3 className="text-lg font-semibold mb-4">Quick Actions</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-          {quickActions.map((action, index) => (
-            <QuickActionButton
-              key={index}
-              icon={action.icon}
-              label={action.label}
-              variant={action.variant}
-              onClick={() => {
-                if (action.action === 'support') {
-                  setShowSupportModal(true);
-                } else {
-                  navigate(action.path);
-                }
-              }}
+        {loading ? (
+          <div className="flex flex-col gap-3 p-5 pt-0" aria-busy="true">
+            {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-4 pt-0 sm:p-5 sm:pt-0">
+            <EmptyState
+              icon={Inbox}
+              title={recent.length ? 'No matching bookings' : 'No bookings yet'}
+              description={recent.length ? 'Try a different search or status.' : 'New booking requests will show up here.'}
+              action={recent.length ? <Button variant="secondary" onClick={() => { setSearchInput(''); setStatusFilter('all'); }}>Clear filters</Button> : undefined}
             />
-          ))}
-        </div>
-      </div>
-
-      {/* Recent Activity Timeline (Optional) */}
-      <div 
-        className="rounded-xl border p-5"
-        style={{
-          backgroundColor: 'var(--card-bg)',
-          borderColor: 'var(--border-color)'
-        }}
-      >
-        <h3 className="text-lg font-semibold mb-4">Recent Activity</h3>
-        <div className="space-y-4">
-          {[
-            { time: '2 hours ago', action: 'Completed service for John Doe', type: 'success' },
-            { time: '4 hours ago', action: 'Received new booking from Sarah Smith', type: 'info' },
-            { time: '1 day ago', action: 'Updated service pricing', type: 'warning' },
-            { time: '2 days ago', action: 'Received 5-star review from Mike Johnson', type: 'success' },
-          ].map((activity, index) => (
-            <div key={index} className="flex items-start gap-3">
-              <div className="mt-1">
-                <div className={`w-2 h-2 rounded-full ${
-                  activity.type === 'success' ? 'bg-green-500' :
-                  activity.type === 'info' ? 'bg-blue-500' : 'bg-yellow-500'
-                }`} />
-              </div>
-              <div>
-                <p style={{ color: 'var(--text-color)' }}>{activity.action}</p>
-                <p className="text-sm" style={{ color: 'var(--text-color)', opacity: 0.6 }}>
-                  {activity.time}
-                </p>
-              </div>
+          </div>
+        ) : (
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-surface-2 text-xs font-semibold text-ink-3">
+                  <tr>
+                    <th scope="col" className="py-2.5 pl-5 pr-3">Customer</th>
+                    <th scope="col" className="px-3 py-2.5">Service</th>
+                    <th scope="col" className="px-3 py-2.5">When</th>
+                    <th scope="col" className="px-3 py-2.5">Status</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Amount</th>
+                    <th scope="col" className="py-2.5 pl-1 pr-4"><span className="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>{filtered.map((s) => <RecentRow key={s.id} s={s} onOpen={goBookings} />)}</tbody>
+              </table>
             </div>
-          ))}
-        </div>
-      </div>
+            <ul className="md:hidden">{filtered.map((s) => <RecentCard key={s.id} s={s} onOpen={goBookings} />)}</ul>
+            <div className="flex items-center justify-between border-t border-line px-4 py-3 text-sm sm:px-5">
+              <span className="tnum text-ink-3">Showing {filtered.length} of {recent.length}</span>
+              <Link to="/service-provider/bookings" className="inline-flex items-center gap-1 font-medium text-brand hover:underline">
+                All bookings <ChevronRight size={16} aria-hidden="true" />
+              </Link>
+            </div>
+          </>
+        )}
+      </Card>
 
-      {/* Support Modal */}
-      <NeedSupportModal 
-        isOpen={showSupportModal} 
-        onClose={() => setShowSupportModal(false)}
-        onSuccess={() => {
-          toast.success('Thank you! We will review your request soon.');
-        }}
+      <section aria-label="Shortcuts" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {ACTIONS.map(({ icon, label, to }) => {
+          const Icon = icon;
+          return (
+          <Card key={to} as={Link} to={to} padding="sm" interactive className="flex items-center gap-3 font-medium text-ink">
+            <span className="grid size-9 place-items-center rounded-control bg-brand-soft text-brand"><Icon size={18} aria-hidden="true" /></span>
+            {label}
+          </Card>
+          );
+        })}
+      </section>
+
+      <NeedSupportModal
+        isOpen={showSupport}
+        onClose={() => setShowSupport(false)}
+        onSuccess={() => toast.success('Thank you! We will review your request soon.')}
       />
     </div>
   );

@@ -26,6 +26,14 @@ export const settingsAPI = {
     return response.data;
   },
 
+  getNotificationPreferences: async () => (await api.get('/settings/notification-preferences')).data,
+
+  /** partial body: { channels?: {inApp,email,push,sms}, categories?: {booking,payment,review,promotion} } */
+  updateNotificationPreferences: async (data) => (await api.put('/settings/notification-preferences', data)).data,
+
+  /** Revokes every session. Caller must clear local session and redirect to login. */
+  logoutAll: async () => (await api.post('/auth/logout-all')).data,
+
   downloadData: async () => {
     const response = await api.get('/settings/download-data');
     return response.data;
