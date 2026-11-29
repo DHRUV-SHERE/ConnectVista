@@ -3,8 +3,6 @@ const Token = require('./Token');
 const ServiceSeeker = require('./ServiceSeeker');
 const ServiceProvider = require('./ServiceProvider');
 const Service = require('./Service');
-const ServiceCategory = require('./ServiceCategory');
-const SubService = require('./SubService');
 const ProviderService = require('./ProviderService');
 const ProviderPortfolio = require('./ProviderPortfolio');
 const ProviderSchedule = require('./ProviderSchedule');
@@ -23,8 +21,6 @@ module.exports = {
   ServiceSeeker,
   ServiceProvider,
   Service,
-  ServiceCategory,
-  SubService,
   ProviderService,
   ProviderPortfolio,
   ProviderSchedule,

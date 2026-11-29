@@ -61,6 +61,7 @@ const providerVerificationSchema = new mongoose.Schema({
 providerVerificationSchema.index({ providerId: 1 });
 providerVerificationSchema.index({ overallStatus: 1 });
 providerVerificationSchema.index({ reviewedBy: 1 });
+providerVerificationSchema.index({ overallStatus: 1, createdAt: -1 });
 
 const ProviderVerification = mongoose.model('ProviderVerification', providerVerificationSchema);
 module.exports = ProviderVerification;

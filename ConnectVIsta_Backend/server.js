@@ -1,221 +1,92 @@
-const express = require('express');
 const http = require('http');
-const cors = require('cors');
-const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
-const cookieParser = require('cookie-parser');
-const dotenv = require('dotenv');
-const path = require('path');
-const { Server } = require('socket.io');
-const jwt = require('jsonwebtoken');
 
-// Load env vars FIRST - before any other imports that use process.env
-dotenv.config();
-
-// Now import other modules that depend on process.env
+// app.js loads dotenv first
+const app = require('./src/app');
 const connectDB = require('./src/config/db');
+const { disconnectDB } = require('./src/config/db');
+const logger = require('./src/utils/logger');
+const { createSocketServer } = require('./src/sockets');
 
-// Import routes (these should be after dotenv.config)
-const authRoutes = require('./src/routes/authRoutes');
-const adminRoutes = require('./src/routes/admin_routes');
-const verificationRoutes = require('./src/routes/verificationRoutes');
-const providerprofileRoutes = require('./src/routes/providerProfileRoutes');
-const seekerProfileRoutes = require('./src/routes/seekerProfileRoutes');
-const seekerServiceRoutes = require('./src/routes/seekerServiceRoutes');
-const serviceRoutes = require('./src/routes/serviceRoutes');
-const bookingRoutes = require('./src/routes/bookingRoutes');
-const notificationRoutes = require('./src/routes/notificationRoutes');
-const subscriptionRoutes = require('./src/routes/subscriptionRoutes');
-const reviewRoutes = require('./src/routes/reviewRoutes');
-const walletRoutes = require('./src/routes/walletRoutes');
-const invoiceRoutes = require('./src/routes/invoiceRoutes');
-const chatRoutes = require('./src/routes/chatRoutes');
-const settingsRoutes = require('./src/routes/settingsRoutes');
-const favouriteRoutes = require('./src/routes/favouriteRoutes');
-const contactRoutes = require('./src/routes/contactRoutes');
-const supportRoutes = require('./src/routes/supportRoutes');
-const authController = require('./src/controllers/authController');
-const auth = require('./src/middleware/auth');
-const socketManager = require('./src/utils/socketManager');
-const User = require('./src/models/User');
-
-// Import cron jobs (optional - will gracefully fail if not installed)
-let startSubscriptionCron = null;
-try {
-  const cronModule = require('./src/services/subscriptionCron');
-  startSubscriptionCron = cronModule.startSubscriptionCron;
-} catch (error) {
-  console.log('⚠️  node-cron not installed. Subscription cron job disabled.');
-  console.log('💡 To enable: cd ConnectVIsta_Backend && npm install node-cron');
+/* ----------------------------- Environment checks ----------------------------- */
+const isProd = process.env.NODE_ENV === 'production';
+const required = ['JWT_SECRET', 'JWT_REFRESH_SECRET'];
+if (isProd) required.push('MONGODB_URI');
+const missing = required.filter((k) => !process.env[k]);
+if (missing.length) {
+  logger.error(`Missing required environment variables: ${missing.join(', ')}`);
+  process.exit(1);
+}
+if (isProd && (process.env.JWT_SECRET.length < 32 || process.env.JWT_SECRET === process.env.JWT_REFRESH_SECRET)) {
+  logger.warn('JWT_SECRET should be >= 32 chars and different from JWT_REFRESH_SECRET');
+}
+if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+  logger.warn('Razorpay keys not set: payment endpoints will fail');
+}
+if (isProd && !process.env.RAZORPAY_WEBHOOK_SECRET) {
+  logger.warn('RAZORPAY_WEBHOOK_SECRET not set: /api/payments/webhook is disabled');
 }
 
-// Initialize express
-const app = express();
-
-// Create HTTP server for Socket.IO
+/* ------------------------------- HTTP + Socket.IO ------------------------------- */
 const server = http.createServer(app);
+// Slightly above typical LB idle timeouts (Render: 60s) to avoid sporadic 502s
+server.keepAliveTimeout = 65 * 1000;
+server.headersTimeout = 66 * 1000;
 
-// Connect to database
-connectDB();
+const io = createSocketServer(server);
 
-// Initialize Socket.IO
-const io = new Server(server, {
-  cors: {
-    origin: [process.env.FRONTEND_URL || 'http://localhost:5173', process.env.ADMIN_URL || 'http://localhost:5174'],
-    credentials: true,
-    methods: ['GET', 'POST']
-  }
-});
-
-// Store io instance in socket manager
-socketManager.setIO(io);
-
-// Socket.IO Authentication Middleware
-io.use(async (socket, next) => {
-  try {
-    const token = socket.handshake.auth.token;
-
-    if (!token) {
-      return next(new Error('Authentication token required'));
-    }
-
-    // Verify JWT token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    // Get user from database
-    const user = await User.findById(decoded.id).select('-password');
-
-    if (!user) {
-      return next(new Error('User not found'));
-    }
-
-    // Attach user to socket
-    socket.user = user;
-    next();
-  } catch (error) {
-    console.error('Socket authentication error:', error.message);
-    next(new Error('Invalid authentication token'));
-  }
-});
-
-// Socket.IO Connection Handling
-io.on('connection', (socket) => {
-  console.log(`Socket connected: ${socket.id} | User: ${socket.user._id} (${socket.user.role})`);
-
-  // Map user to socket
-  socketManager.addUserSocket(socket.user._id, socket.id);
-
-  // Handle disconnection
-  socket.on('disconnect', (reason) => {
-    console.log(`Socket disconnected: ${socket.id} | Reason: ${reason}`);
-    socketManager.removeUserSocket(socket.id);
-  });
-
-  // Handle errors
-  socket.on('error', (error) => {
-    console.error('Socket error:', error);
-  });
-});
-
-// Security middleware
-app.use(helmet());
-const corsOptions = {
-  origin: [process.env.FRONTEND_URL || 'http://localhost:5173', process.env.ADMIN_URL || 'http://localhost:5174'],
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-};
-app.use(cors(corsOptions));
-
-// Rate limiting
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000, // increased for development/testing
-  message: 'Too many requests from this IP, please try again later.'
-});
-app.use('/api', limiter);
-
-// Body parser
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser());
-
-// Serve static files (for uploaded images)
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-
-// Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/verification', verificationRoutes);
-app.use('/api/profile', providerprofileRoutes);
-app.use('/api/seeker', seekerProfileRoutes);
-app.use('/api/seeker', seekerServiceRoutes);
-app.use('/api/service-catalog', serviceRoutes);
-app.use('/api/bookings', bookingRoutes);
-app.use('/api/notifications', notificationRoutes);
-app.use('/api/settings', settingsRoutes);
-app.use('/api/subscriptions', subscriptionRoutes);
-app.use('/api/reviews', reviewRoutes);
-app.use('/api/wallet', walletRoutes);
-app.use('/api/invoices', invoiceRoutes);
-app.use('/api/chat', chatRoutes);
-app.use('/api/favorites', favouriteRoutes);
-app.use('/api/contact', contactRoutes);
-app.use('/api/support', supportRoutes);
-app.get('/api/auth/profile', auth(), authController.getProfile);
-
-// Health check
-app.get('/api/health', (req, res) => {
-  res.json({ 
-    status: 'OK', 
-    timestamp: new Date().toISOString(),
-    service: 'Service Platform API'
-  });
-});
-
-// Test profile endpoint
-app.get('/api/test/profile', auth(['provider']), (req, res) => {
-  res.json({
-    success: true,
-    message: 'Profile endpoint is working',
-    user: req.user
-  });
-});
-
-// // 404 handler for API routes
-// app.use('/api/*', (req, res) => {
-//   res.status(404).json({
-//     success: false,
-//     message: 'API endpoint not found',
-//     path: req.originalUrl
-//   });
-// });
-
-// Error handling middleware
-app.use((err, req, res, next) => {
-  console.error('🔥 Server Error:', err);
-  res.status(500).json({
-    success: false,
-    message: 'Something went wrong!',
-    error: process.env.NODE_ENV === 'development' ? err.message : undefined
-  });
-});
-
+/* ---------------------------------- Startup ---------------------------------- */
 const PORT = process.env.PORT || 5000;
+let stopCron = null;
 
-// Use server.listen instead of app.listen for Socket.IO
-server.listen(PORT, () => {
-  console.log(`🚀 Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
-  console.log(`🔌 Socket.IO enabled`);
-  console.log(`📝 Available routes:`);
-  console.log(`   - Health: http://localhost:${PORT}/api/health`);
-  console.log(`   - Auth Profile: http://localhost:${PORT}/api/auth/profile`);
-  console.log(`   - Provider Profile: http://localhost:${PORT}/api/profile/provider`);
-  console.log(`   - Bookings: http://localhost:${PORT}/api/bookings`);
-  console.log(`   - Notifications: http://localhost:${PORT}/api/notifications`);
-  
-  // Start cron jobs (if available)
-  if (startSubscriptionCron) {
-    startSubscriptionCron();
+const start = async () => {
+  await connectDB();
+  // merge admin-managed catalog entries into the static catalog (best effort)
+  require('./src/services/catalogService').refreshCatalog();
+  server.listen(PORT, '0.0.0.0', () => {
+    logger.info(`Server listening on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+    try {
+      const { startSubscriptionCron } = require('./src/services/subscriptionCron');
+      stopCron = startSubscriptionCron();
+    } catch (error) {
+      logger.warn('Subscription cron disabled', { error: error.message });
+    }
+  });
+};
+
+/* ------------------------------- Graceful shutdown ------------------------------- */
+let shuttingDown = false;
+const shutdown = async (signal) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info(`${signal} received: shutting down gracefully`);
+
+  const force = setTimeout(() => {
+    logger.error('Forced shutdown after timeout');
+    process.exit(1);
+  }, 10000);
+  force.unref();
+
+  try {
+    if (typeof stopCron === 'function') stopCron();
+    io.close();
+    await new Promise((resolve) => server.close(resolve));
+    await disconnectDB();
+    logger.info('Shutdown complete');
+    process.exit(0);
+  } catch (error) {
+    logger.error('Error during shutdown', { error: error.message });
+    process.exit(1);
   }
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', (reason) => {
+  logger.error('Unhandled promise rejection', { reason: (reason && reason.message) || String(reason) });
 });
+process.on('uncaughtException', (error) => {
+  logger.error('Uncaught exception', { error: error.message, stack: error.stack });
+  shutdown('uncaughtException');
+});
+
+start();

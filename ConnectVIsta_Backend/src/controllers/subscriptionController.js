@@ -1,144 +1,138 @@
 const Subscription = require('../models/Subscription');
 const ServiceProvider = require('../models/ServiceProvider');
 const Payment = require('../models/Payment');
+const paymentService = require('../services/paymentService');
+const logger = require('../utils/logger');
+const { parsePagination } = require('../utils/pagination');
 
-const createSubscription = async (req, res) => {
+const { PLANS } = paymentService;
+
+const isDiscountWindow = (endDate) => {
+  const diffInDays = (new Date(endDate) - new Date()) / (1000 * 60 * 60 * 24);
+  return diffInDays <= 3 && diffInDays >= -1;
+};
+
+// Step 1: Create a Razorpay order for subscription payment.
+// The price is computed here on the server and stored with the order.
+const createSubscriptionOrder = async (req, res) => {
   try {
-    const { plan, duration, paymentDetails, isPreSubscription } = req.body;
-    
-    console.log('📝 Create Subscription Request:', { plan, duration, paymentDetails, isPreSubscription });
-    
-    if (!req.user.providerProfile || !req.user.providerProfile.providerId) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Provider profile not found. Please complete your profile setup.' 
-      });
+    const { plan, duration, isPreSubscription } = req.body;
+
+    if (!PLANS[plan] || !PLANS[plan][duration]) {
+      return res.status(400).json({ success: false, message: 'Invalid plan or duration' });
     }
-    
+
+    if (!req.user.providerProfile?.providerId) {
+      return res.status(400).json({ success: false, message: 'Provider profile not found' });
+    }
+
     const providerId = req.user.providerProfile.providerId;
-    const userId = req.user.id;
+    let amount = PLANS[plan][duration];
 
-    const plans = {
-      Basic: { monthly: 499, yearly: 4999 },
-      Professional: { monthly: 999, yearly: 9999 },
-      Business: { monthly: 1999, yearly: 19999 },
-      Enterprise: { monthly: 4999, yearly: 49999 }
-    };
-
-    let amount = plans[plan][duration];
-    
-    // Verify pre-subscription discount if requested
+    // Apply 20% pre-subscription discount if eligible
     if (isPreSubscription) {
-      const currentSub = await Subscription.findOne({ providerId, status: 'active' });
-      if (currentSub) {
-        const diffInDays = (new Date(currentSub.endDate) - new Date()) / (1000 * 60 * 60 * 24);
-        if (diffInDays <= 3 && diffInDays >= -1) {
-          amount = Math.round(amount * 0.8); // 20% discount
-          console.log(`✅ Pre-subscription discount applied: ${amount}`);
-        }
+      const currentSub = await Subscription.findOne({ providerId, status: 'active' }).select('endDate').lean();
+      if (currentSub && isDiscountWindow(currentSub.endDate)) {
+        amount = Math.round(amount * 0.8);
       }
     }
 
-    const months = duration === 'yearly' ? 12 : 1;
-    const endDate = new Date();
-    endDate.setMonth(endDate.getMonth() + months);
-
-    // Cancel existing active subscriptions
-    await Subscription.updateMany(
-      { providerId, status: 'active' },
-      { status: 'cancelled' }
-    );
-
-    const subscription = await Subscription.create({
-      providerId,
-      plan,
+    const order = await paymentService.createOrder({
+      userId: req.user.id,
+      type: 'subscription',
       amount,
-      duration,
-      paymentDetails: {
-        transactionId: paymentDetails.transactionId,
-        method: paymentDetails.method,
-        cardLast4: paymentDetails.cardLast4,
-        cardType: paymentDetails.cardType
-      },
-      endDate
-    });
-
-    // Create payment record
-    await Payment.create({
-      userId,
-      subscriptionId: subscription._id,
+      receipt: `sub_${String(providerId).slice(-10)}_${Date.now().toString(36)}`,
+      notes: { plan, duration, providerId: providerId.toString() },
       plan,
-      duration,
-      amount,
-      method: paymentDetails.method,
-      status: 'success',
-      transactionId: paymentDetails.transactionId,
-      cardLast4: paymentDetails.cardLast4,
-      cardType: paymentDetails.cardType
+      duration
     });
 
-    await ServiceProvider.findByIdAndUpdate(providerId, {
-      currentPlan: plan,
-      planExpiresAt: endDate
+    res.json({
+      success: true,
+      data: {
+        orderId: order.id,
+        amount,
+        currency: 'INR',
+        keyId: process.env.RAZORPAY_KEY_ID
+      }
     });
+  } catch (error) {
+    logger.error('Create subscription order error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not create payment order' });
+  }
+};
+
+// Step 2: Verify Razorpay payment and activate subscription.
+// plan/duration/amount come from the stored order, never from the request body.
+const createSubscription = async (req, res) => {
+  try {
+    if (!req.user.providerProfile?.providerId) {
+      return res.status(400).json({ success: false, message: 'Provider profile not found' });
+    }
+
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
+
+    const outcome = await paymentService.verifyAndFulfil({
+      userId: req.user.id,
+      type: 'subscription',
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature
+    });
+    if (outcome.error) {
+      return res.status(outcome.error.status).json({ success: false, message: outcome.error.message });
+    }
+
+    let subscription = outcome.result;
+    if (outcome.alreadyProcessed) {
+      subscription = await Subscription.findById(outcome.payment.subscriptionId);
+    }
 
     res.json({ success: true, data: subscription });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Verify subscription payment error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Payment verification failed' });
   }
 };
 
 const getProviderSubscription = async (req, res) => {
   try {
-    if (!req.user.providerProfile || !req.user.providerProfile.providerId) {
+    if (!req.user.providerProfile?.providerId) {
       return res.json({ success: true, data: null });
     }
-    
-    const providerId = req.user.providerProfile.providerId;
-    const subscription = await Subscription.findOne({ providerId, status: 'active' });
-    
-    let discountEligible = false;
-    if (subscription) {
-      const diffInDays = (new Date(subscription.endDate) - new Date()) / (1000 * 60 * 60 * 24);
-      if (diffInDays <= 3 && diffInDays >= -1) {
-        discountEligible = true;
-      }
-    }
 
-    res.json({ 
-      success: true, 
-      data: subscription,
-      discountEligible
-    });
+    const providerId = req.user.providerProfile.providerId;
+    const subscription = await Subscription.findOne({ providerId, status: 'active' }).lean();
+
+    const discountEligible = subscription ? isDiscountWindow(subscription.endDate) : false;
+
+    res.json({ success: true, data: subscription, discountEligible });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Subscription controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
 const cancelSubscription = async (req, res) => {
   try {
-    if (!req.user.providerProfile || !req.user.providerProfile.providerId) {
+    if (!req.user.providerProfile?.providerId) {
       return res.status(400).json({ success: false, message: 'Provider profile not found' });
     }
-    
+
     const providerId = req.user.providerProfile.providerId;
-    await Subscription.updateOne(
-      { providerId, status: 'active' },
-      { status: 'cancelled' }
-    );
-    await ServiceProvider.findByIdAndUpdate(providerId, {
-      currentPlan: null,
-      planExpiresAt: null
-    });
+    await Subscription.updateOne({ providerId, status: 'active' }, { status: 'cancelled' });
+    await ServiceProvider.findByIdAndUpdate(providerId, { currentPlan: null, planExpiresAt: null });
+
     res.json({ success: true, message: 'Subscription cancelled' });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Subscription controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
 const getAllSubscriptions = async (req, res) => {
   try {
-    const { page = 1, limit = 20 } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
     const subscriptions = await Subscription.find()
       .populate({
         path: 'providerId',
@@ -146,17 +140,24 @@ const getAllSubscriptions = async (req, res) => {
         populate: { path: 'userId', select: 'email phone' }
       })
       .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+      .skip(skip)
+      .limit(limit)
+      .lean();
 
     const total = await Subscription.countDocuments();
     const totalRevenue = await Payment.aggregate([
-      { $match: { status: 'success' } },
+      { $match: { status: 'success', type: 'subscription' } },
       { $group: { _id: null, total: { $sum: '$amount' } } }
     ]);
 
     const monthlyRevenue = await Payment.aggregate([
-      { $match: { status: 'success', createdAt: { $gte: new Date(new Date().setMonth(new Date().getMonth() - 6)) } } },
+      {
+        $match: {
+          status: 'success',
+          type: 'subscription',
+          createdAt: { $gte: new Date(new Date().setMonth(new Date().getMonth() - 6)) }
+        }
+      },
       { $group: { _id: { $month: '$createdAt' }, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       { $sort: { _id: 1 } }
     ]);
@@ -166,14 +167,16 @@ const getAllSubscriptions = async (req, res) => {
       data: subscriptions,
       totalRevenue: totalRevenue[0]?.total || 0,
       monthlyRevenue,
-      pagination: { total, page: parseInt(page), pages: Math.ceil(total / limit) }
+      pagination: { total, page, limit, pages: Math.ceil(total / limit) }
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Subscription controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
 module.exports = {
+  createSubscriptionOrder,
   createSubscription,
   getProviderSubscription,
   cancelSubscription,

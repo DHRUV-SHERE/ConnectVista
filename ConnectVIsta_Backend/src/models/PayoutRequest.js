@@ -29,7 +29,15 @@ const payoutRequestSchema = new mongoose.Schema({
   },
   remarks: {
     type: String
-  }
+  },
+  // Admin processing audit
+  processedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  processedAt: Date,
+  // Set once funds were returned to pendingEarnings for a failed payout (idempotency guard)
+  fundsReturned: { type: Boolean, default: false }
 }, { timestamps: true });
+
+payoutRequestSchema.index({ providerId: 1, createdAt: -1 });
+payoutRequestSchema.index({ status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('PayoutRequest', payoutRequestSchema);

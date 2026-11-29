@@ -1,55 +1,54 @@
 const mongoose = require('mongoose');
+const logger = require('../utils/logger');
+
+let listenersAttached = false;
+
+const attachListeners = () => {
+  if (listenersAttached) return;
+  listenersAttached = true;
+  mongoose.connection.on('connected', () => logger.info('Mongoose connected to DB'));
+  mongoose.connection.on('error', (err) => logger.error('Mongoose connection error', { error: err.message }));
+  mongoose.connection.on('disconnected', () => logger.warn('Mongoose disconnected from DB'));
+  mongoose.connection.on('reconnected', () => logger.info('Mongoose reconnected to DB'));
+};
 
 const connectDB = async () => {
+  const mongoURI = process.env.MONGODB_URI || (process.env.NODE_ENV === 'production' ? '' : 'mongodb://localhost:27017/connectvista');
+  if (!mongoURI) {
+    logger.error('MONGODB_URI is not set');
+    process.exit(1);
+  }
+
+  attachListeners();
+
   try {
-    // MongoDB connection URI
-    const mongoURI = process.env.MONGODB_URI || 'mongodb://localhost:27017/connectvista';
-    
-    // console.log(`🔗 Attempting to connect to MongoDB: ${mongoURI.replace(/:([^:]+)@/, ':****@')}`);
-    
-    // For Mongoose 7+, these options are no longer needed
-    const conn = await mongoose.connect(mongoURI);
-    
-    // console.log(`✅ MongoDB Connected: ${conn.connection.host} , 📊 Database: ${conn.connection.name}`);
-    console.log('MongoDB Connected');
-    // Event listeners for connection
-    mongoose.connection.on('connected', () => {
-      console.log('📊 Mongoose connected to DB');
+    const conn = await mongoose.connect(mongoURI, {
+      maxPoolSize: parseInt(process.env.MONGO_MAX_POOL, 10) || 10,
+      minPoolSize: 1,
+      serverSelectionTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+      connectTimeoutMS: 10000,
+      heartbeatFrequencyMS: 15000,
+      retryWrites: true,
+      autoIndex: process.env.AUTO_INDEX !== 'false'
     });
-
-    mongoose.connection.on('error', (err) => {
-      console.error(`❌ Mongoose connection error: ${err.message}`);
-    });
-
-    mongoose.connection.on('disconnected', () => {
-      console.log('⚠️  Mongoose disconnected from DB');
-    });
-
-    // If the Node process ends, close the Mongoose connection
-    process.on('SIGINT', async () => {
-      await mongoose.connection.close();
-      console.log('👋 Mongoose connection closed through app termination');
-      process.exit(0);
-    });
-
+    logger.info('MongoDB connected', { host: conn.connection.host, db: conn.connection.name });
     return conn;
   } catch (error) {
-    console.error(`❌ MongoDB Connection Error: ${error.message}`);
-    
-    // More helpful error messages
-    if (error.name === 'MongoParseError') {
-      console.error('💡 Tip: Check your MongoDB connection string format');
-    } else if (error.name === 'MongoServerSelectionError') {
-      console.error('💡 Tip: Make sure MongoDB is running on your system');
-      console.error('   Run: mongod (in a separate terminal)');
-    } else if (error.name === 'MongoNetworkError') {
-      console.error('💡 Tip: Check if MongoDB server is accessible');
-      console.error('   Try: mongodb://127.0.0.1:27017 instead of localhost');
-    }
-    
-    console.error('Stack:', error.stack);
+    logger.error('MongoDB connection error', { name: error.name, error: error.message });
+    // Let the platform (Render) restart the service instead of running half-alive
     process.exit(1);
   }
 };
 
+const disconnectDB = async () => {
+  try {
+    await mongoose.connection.close(false);
+    logger.info('Mongoose connection closed');
+  } catch (e) {
+    logger.error('Error closing mongoose connection', { error: e.message });
+  }
+};
+
 module.exports = connectDB;
+module.exports.disconnectDB = disconnectDB;

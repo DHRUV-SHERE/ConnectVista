@@ -29,7 +29,9 @@ const subscriptionSchema = new mongoose.Schema({
     transactionId: String,
     method: String,
     cardLast4: String,
-    cardType: String
+    cardType: String,
+    razorpayOrderId: String,
+    razorpayPaymentId: String
   },
   startDate: {
     type: Date,
@@ -38,6 +40,11 @@ const subscriptionSchema = new mongoose.Schema({
   endDate: {
     type: Date,
     required: true
+  },
+  // Payment that created this subscription (idempotency key; unique when present)
+  paymentId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Payment'
   },
   autoRenew: {
     type: Boolean,
@@ -51,6 +58,10 @@ const subscriptionSchema = new mongoose.Schema({
 
 subscriptionSchema.index({ providerId: 1 });
 subscriptionSchema.index({ status: 1 });
+subscriptionSchema.index({ providerId: 1, status: 1 });
+subscriptionSchema.index({ status: 1, endDate: 1 });
+subscriptionSchema.index({ createdAt: -1 });
+subscriptionSchema.index({ paymentId: 1 }, { unique: true, partialFilterExpression: { paymentId: { $type: 'objectId' } } });
 
 const Subscription = mongoose.model('Subscription', subscriptionSchema);
 module.exports = Subscription;

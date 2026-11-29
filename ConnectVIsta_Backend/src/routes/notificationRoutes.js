@@ -9,6 +9,7 @@ const {
   deleteNotification
 } = require('../controllers/notificationController');
 const auth = require('../middleware/auth');
+const { validateParams } = require('../middleware/validate');
 
 const router = express.Router();
 
@@ -56,13 +57,13 @@ router.patch('/read-all', auth(), markAllAsRead);
  * @desc    Mark a single notification as read
  * @access  Private
  */
-router.patch('/:id/read', auth(), markAsRead);
+router.patch('/:id/read', validateParams(['id']), auth(), markAsRead);
 
 /**
  * @route   DELETE /api/notifications/:id
  * @desc    Delete a notification
  * @access  Private
  */
-router.delete('/:id', auth(), deleteNotification);
+router.delete('/:id', validateParams(['id']), auth(), deleteNotification);
 
 module.exports = router;

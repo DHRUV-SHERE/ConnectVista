@@ -1,3 +1,4 @@
+const logger = require('../utils/logger');
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const socketManager = require('../utils/socketManager');
@@ -47,11 +48,10 @@ const getNotifications = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get notifications error:', error);
+    logger.error('Get notifications error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch notifications',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
@@ -76,7 +76,7 @@ const getUnreadCount = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get unread count error:', error);
+    logger.error('Get unread count error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch unread count'
@@ -119,7 +119,7 @@ const getCategoryCounts = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get category counts error:', error);
+    logger.error('Get category counts error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch category counts'
@@ -173,7 +173,7 @@ const markByCategoryAsRead = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Mark by category error:', error);
+    logger.error('Mark by category error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to mark category as read'
@@ -220,7 +220,7 @@ const markAsRead = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Mark as read error:', error);
+    logger.error('Mark as read error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to mark notification as read'
@@ -252,7 +252,7 @@ const markAllAsRead = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Mark all as read error:', error);
+    logger.error('Mark all as read error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to mark all notifications as read'
@@ -285,7 +285,7 @@ const deleteNotification = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Delete notification error:', error);
+    logger.error('Delete notification error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to delete notification'

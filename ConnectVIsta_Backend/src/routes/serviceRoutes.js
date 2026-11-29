@@ -7,14 +7,16 @@ const {
   deleteProviderService
 } = require('../controllers/serviceController');
 const auth = require('../middleware/auth');
+const { cacheResponse } = require('../utils/cache');
 
 const router = express.Router();
 
 // Get all active categories (with optional provider counts)
-router.get('/categories', getCategories);
+// Static catalog: cache for 10 minutes
+router.get('/categories', cacheResponse(10 * 60 * 1000), getCategories);
 
 // Get sub-services by category
-router.get('/categories/:categoryId/sub-services', getSubServices);
+router.get('/categories/:categoryId/sub-services', cacheResponse(10 * 60 * 1000), getSubServices);
 
 // Provider service management routes (protected)
 router.get('/provider/service', auth(['provider']), getProviderService);

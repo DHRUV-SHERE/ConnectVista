@@ -1,143 +1,86 @@
 /**
  * Socket Manager Utility
- * Manages Socket.IO connections and provides helper functions for emitting events
+ * Tracks Socket.IO connections per user (multiple tabs/devices supported)
+ * and provides helpers for emitting events.
+ *
+ * NOTE: state lives in process memory, so this assumes a single instance (Render free/starter).
+ * To scale horizontally add the socket.io Redis adapter and move the map into Redis.
  */
+const logger = require('./logger');
 
 let io = null;
-const userSocketMap = new Map(); // userId -> socketId mapping
+const userSockets = new Map(); // userId -> Set<socketId>
 
-/**
- * Initialize the socket manager with the Socket.IO instance
- * @param {Object} socketIO - The Socket.IO server instance
- */
 const setIO = (socketIO) => {
   io = socketIO;
 };
 
-/**
- * Get the Socket.IO instance
- * @returns {Object} The Socket.IO server instance
- */
 const getIO = () => {
-  if (!io) {
-    console.warn('Socket.IO not initialized');
-  }
+  if (!io) logger.warn('Socket.IO not initialized');
   return io;
 };
 
-/**
- * Add a user-socket mapping when user connects
- * @param {string} userId - The user's ID
- * @param {string} socketId - The socket connection ID
- */
 const addUserSocket = (userId, socketId) => {
-  if (userId && socketId) {
-    userSocketMap.set(userId.toString(), socketId);
-    console.log(`Socket mapped: User ${userId} -> Socket ${socketId}`);
-  }
+  if (!userId || !socketId) return;
+  const key = userId.toString();
+  if (!userSockets.has(key)) userSockets.set(key, new Set());
+  userSockets.get(key).add(socketId);
+  logger.debug('Socket mapped', { userId: key, socketId });
 };
 
-/**
- * Remove a socket mapping when user disconnects
- * @param {string} socketId - The socket connection ID to remove
- */
 const removeUserSocket = (socketId) => {
-  for (const [userId, sId] of userSocketMap.entries()) {
-    if (sId === socketId) {
-      userSocketMap.delete(userId);
-      console.log(`Socket unmapped: User ${userId}`);
+  for (const [userId, sockets] of userSockets.entries()) {
+    if (sockets.delete(socketId)) {
+      if (sockets.size === 0) userSockets.delete(userId);
+      logger.debug('Socket unmapped', { userId, socketId });
       return userId;
     }
   }
   return null;
 };
 
-/**
- * Get the socket ID for a specific user
- * @param {string} userId - The user's ID
- * @returns {string|null} The socket ID or null if not found
- */
-const getUserSocketId = (userId) => {
-  return userSocketMap.get(userId.toString()) || null;
-};
+const getUserSocketIds = (userId) => Array.from(userSockets.get(userId.toString()) || []);
+// Backward compatible: first socket id or null
+const getUserSocketId = (userId) => getUserSocketIds(userId)[0] || null;
 
-/**
- * Check if a user is currently connected
- * @param {string} userId - The user's ID
- * @returns {boolean} Whether the user is connected
- */
-const isUserOnline = (userId) => {
-  return userSocketMap.has(userId.toString());
-};
+const isUserOnline = (userId) => userSockets.has(userId.toString());
 
-/**
- * Emit an event to a specific user
- * @param {string} userId - The user's ID to send to
- * @param {string} event - The event name
- * @param {Object} data - The data to send
- * @returns {boolean} Whether the event was sent successfully
- */
 const emitToUser = (userId, event, data) => {
   if (!io) {
-    console.warn('Socket.IO not initialized, cannot emit event');
+    logger.warn('Socket.IO not initialized, cannot emit event');
     return false;
   }
-
-  const socketId = getUserSocketId(userId);
-  if (socketId) {
-    io.to(socketId).emit(event, data);
-    console.log(`Event '${event}' emitted to user ${userId}`);
-    return true;
-  } else {
-    console.log(`User ${userId} is not connected, event '${event}' not sent`);
-    return false;
-  }
+  const ids = getUserSocketIds(userId);
+  if (ids.length === 0) return false;
+  ids.forEach((id) => io.to(id).emit(event, data));
+  return true;
 };
 
-/**
- * Emit an event to multiple users
- * @param {string[]} userIds - Array of user IDs
- * @param {string} event - The event name
- * @param {Object} data - The data to send
- * @returns {number} Number of users the event was sent to
- */
 const emitToUsers = (userIds, event, data) => {
   let sentCount = 0;
-  userIds.forEach(userId => {
-    if (emitToUser(userId, event, data)) {
-      sentCount++;
-    }
+  userIds.forEach((userId) => {
+    if (emitToUser(userId, event, data)) sentCount++;
   });
   return sentCount;
 };
 
-/**
- * Broadcast an event to all connected users
- * @param {string} event - The event name
- * @param {Object} data - The data to send
- */
 const broadcast = (event, data) => {
-  if (io) {
-    io.emit(event, data);
-    console.log(`Event '${event}' broadcasted to all users`);
-  }
+  if (io) io.emit(event, data);
 };
 
-/**
- * Get count of currently connected users
- * @returns {number} Number of connected users
- */
-const getConnectedUsersCount = () => {
-  return userSocketMap.size;
+/** Force-disconnect every live socket of a user (suspension / logout-all). */
+const disconnectUser = (userId) => {
+  if (!io || !userId) return 0;
+  const ids = getUserSocketIds(userId);
+  ids.forEach((id) => {
+    const s = io.sockets && io.sockets.sockets && io.sockets.sockets.get(id);
+    if (s) s.disconnect(true);
+  });
+  return ids.length;
 };
 
-/**
- * Get all connected user IDs
- * @returns {string[]} Array of connected user IDs
- */
-const getConnectedUsers = () => {
-  return Array.from(userSocketMap.keys());
-};
+const getConnectedUsersCount = () => userSockets.size;
+const getConnectedUsers = () => Array.from(userSockets.keys());
 
 module.exports = {
   setIO,
@@ -145,10 +88,12 @@ module.exports = {
   addUserSocket,
   removeUserSocket,
   getUserSocketId,
+  getUserSocketIds,
   isUserOnline,
   emitToUser,
   emitToUsers,
   broadcast,
+  disconnectUser,
   getConnectedUsersCount,
   getConnectedUsers
 };

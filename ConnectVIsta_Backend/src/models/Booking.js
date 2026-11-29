@@ -24,6 +24,14 @@ const bookingSchema = new mongoose.Schema({
     required: [true, 'Booking date is required']
   },
   
+  // Calendar day of the booking in Asia/Kolkata ('YYYY-MM-DD'); with bookingTime ('HH:MM', zero padded)
+  // it forms the slot key protected by the partial unique index below. Absent on legacy documents
+  // until src/scripts/backfillSlotDates.js is run.
+  slotDate: {
+    type: String,
+    match: [/^\d{4}-\d{2}-\d{2}$/, 'slotDate must be YYYY-MM-DD']
+  },
+
   bookingTime: {
     type: String,
     required: [true, 'Booking time is required'],
@@ -110,6 +118,14 @@ const bookingSchema = new mongoose.Schema({
 
   paymentId: String,
 
+  // Amount of the visiting charge already collected online (credited against the invoice).
+  // Independent of paymentStatus so later status changes can never lose the credit.
+  visitingPaidAmount: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+
   // Booking Status
   status: {
     type: String,
@@ -127,6 +143,28 @@ const bookingSchema = new mongoose.Schema({
   },
 
   rejectionReason: String,
+
+  // Audit trail of every status transition (appended by controllers; old docs are backfilled on read)
+  statusHistory: [{
+    _id: false,
+    status: { type: String, required: true },
+    at: { type: Date, default: Date.now },
+    by: { type: String, enum: ['seeker', 'provider', 'admin', 'system'], default: 'system' },
+    note: { type: String, maxlength: 500 }
+  }],
+
+  // Latest reschedule proposal (seeker -> provider)
+  rescheduleRequest: {
+    status: { type: String, enum: ['pending', 'accepted', 'rejected'] },
+    proposedDate: Date,
+    proposedTime: String,
+    previousDate: Date,
+    previousTime: String,
+    reason: { type: String, maxlength: 500 },
+    requestedAt: Date,
+    respondedAt: Date,
+    responseNote: { type: String, maxlength: 500 }
+  },
 
   cancellationReason: String,
   
@@ -178,7 +216,30 @@ bookingSchema.index({ serviceId: 1 });
 bookingSchema.index({ status: 1 });
 bookingSchema.index({ bookingDate: 1 });
 bookingSchema.index({ createdAt: -1 });
+// Hot query paths: seeker/provider lists, slot-conflict checks, admin filters, active-booking checks
+bookingSchema.index({ seekerId: 1, createdAt: -1 });
+bookingSchema.index({ providerId: 1, status: 1, createdAt: -1 });
+bookingSchema.index({ providerId: 1, bookingDate: 1, bookingTime: 1, status: 1 });
+bookingSchema.index({ seekerId: 1, serviceId: 1, status: 1 });
+bookingSchema.index({ paymentStatus: 1, status: 1 });
 bookingSchema.index({ 'serviceAddress.coordinates': '2dsphere' });
+// One active booking per provider slot. Partial: legacy docs without slotDate (and finished
+// bookings) are ignored, so building the index cannot fail on historic duplicates. Needs MongoDB >= 6.0 ($in in partial filters).
+bookingSchema.index(
+  { providerId: 1, slotDate: 1, bookingTime: 1 },
+  {
+    unique: true,
+    name: 'uniq_active_provider_slot',
+    partialFilterExpression: {
+      slotDate: { $exists: true },
+      status: { $in: ['pending', 'accepted', 'confirmed', 'in-progress'] }
+    }
+  }
+);
+bookingSchema.index({ providerId: 1, bookingDate: -1 });
+bookingSchema.index({ seekerId: 1, bookingDate: -1 });
+bookingSchema.index({ providerId: 1, seekerId: 1 });
+bookingSchema.index({ status: 1, createdAt: -1 });
 
 const Booking = mongoose.model('Booking', bookingSchema);
 module.exports = Booking;

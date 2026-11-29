@@ -62,6 +62,16 @@ const reviewSchema = new mongoose.Schema({
   },
   
   editedAt: Date,
+
+  // Admin moderation
+  isFlagged: { type: Boolean, default: false },
+  flagReason: { type: String, maxlength: 500 },
+  flaggedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  flaggedAt: Date,
+  isHidden: { type: Boolean, default: false },
+  hiddenReason: { type: String, maxlength: 500 },
+  hiddenBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  hiddenAt: Date,
   
   // Timestamps
   createdAt: {
@@ -81,6 +91,9 @@ reviewSchema.index({ seekerId: 1 });
 reviewSchema.index({ rating: 1 });
 reviewSchema.index({ createdAt: -1 });
 reviewSchema.index({ providerId: 1, rating: 1 });
+reviewSchema.index({ providerId: 1, createdAt: -1 });
+reviewSchema.index({ providerId: 1, isHidden: 1, rating: 1, createdAt: -1 });
+reviewSchema.index({ isFlagged: 1, isHidden: 1, createdAt: -1 });
 
 const Review = mongoose.model('Review', reviewSchema);
 module.exports = Review;

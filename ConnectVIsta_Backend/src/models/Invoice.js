@@ -54,6 +54,12 @@ const invoiceSchema = new mongoose.Schema({
     enum: ['pending', 'paid', 'failed', 'refunded'],
     default: 'pending'
   },
+  // Part of the grand total already collected online as the booking's upfront visiting payment
+  visitingPaidAmount: { type: Number, default: 0 },
+  // What the customer still owes (cash: what the provider collects; online: the Razorpay amount)
+  amountDue: { type: Number },
+  // Payment that settled an online invoice (idempotency for the settlement effect)
+  paidByPaymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment' },
   invoiceDate: {
     type: Date,
     default: Date.now
@@ -69,8 +75,9 @@ const generateInvoiceNumber = function(doc) {
     const date = new Date();
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
-    const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-    doc.invoiceNumber = `CV-${year}${month}-${random}`;
+    // time + crypto-random suffix: collision-safe under concurrency (unique index is the backstop)
+    const suffix = require('crypto').randomBytes(4).toString('hex').toUpperCase();
+    doc.invoiceNumber = `CV-${year}${month}-${suffix}`;
   }
 };
 
@@ -83,5 +90,10 @@ invoiceSchema.pre('save', function(next) {
   generateInvoiceNumber(this);
   if (typeof next === 'function') next();
 });
+
+invoiceSchema.index({ providerId: 1, createdAt: -1 });
+invoiceSchema.index({ seekerId: 1, createdAt: -1 });
+invoiceSchema.index({ bookingId: 1 }, { unique: true });
+invoiceSchema.index({ providerId: 1, paymentStatus: 1 });
 
 module.exports = mongoose.model('Invoice', invoiceSchema);

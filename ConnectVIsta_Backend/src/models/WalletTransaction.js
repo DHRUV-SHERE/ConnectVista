@@ -8,7 +8,7 @@ const walletTransactionSchema = new mongoose.Schema({
   },
   type: {
     type: String,
-    enum: ['topup', 'commission_deduction', 'online_earning', 'payout', 'refund'],
+    enum: ['topup', 'commission_deduction', 'online_earning', 'payout', 'payout_reversal', 'refund'],
     required: true
   },
   amount: {
@@ -30,6 +30,11 @@ const walletTransactionSchema = new mongoose.Schema({
   description: {
     type: String
   },
+  // Payment that produced this ledger row (idempotency key for online credits)
+  paymentId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Payment'
+  },
   status: {
     type: String,
     enum: ['pending', 'success', 'failed'],
@@ -40,5 +45,13 @@ const walletTransactionSchema = new mongoose.Schema({
     default: Date.now
   }
 }, { timestamps: true });
+
+walletTransactionSchema.index({ providerId: 1, createdAt: -1 });
+walletTransactionSchema.index({ bookingId: 1 }, { sparse: true });
+// One ledger row per (payment, type): replays / retries can never double-record a credit
+walletTransactionSchema.index(
+  { paymentId: 1, type: 1 },
+  { unique: true, partialFilterExpression: { paymentId: { $type: 'objectId' } } }
+);
 
 module.exports = mongoose.model('WalletTransaction', walletTransactionSchema);

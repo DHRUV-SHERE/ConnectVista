@@ -1,5 +1,7 @@
+const logger = require('../utils/logger');
 const FavoriteServiceProvider = require('../models/FavouriteServiceProvider');
 const ServiceProvider = require('../models/ServiceProvider');
+const ProviderService = require('../models/ProviderService');
 
 // Get all favorite providers for a seeker
 exports.getFavoriteProviders = async (req, res) => {
@@ -9,16 +11,24 @@ exports.getFavoriteProviders = async (req, res) => {
     const favorites = await FavoriteServiceProvider.find({ seekerId })
       .populate({
         path: 'providerId',
-        select: 'businessName name businessAddress startingPrice rating userId',
+        select: 'businessName name businessAddress startingPrice rating isVerified verificationStatus userId',
         populate: {
           path: 'userId',
           select: 'name email phone'
         }
       })
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
 
     // Filter out any favorites where provider was deleted
     const validFavorites = favorites.filter(fav => fav.providerId);
+
+    // One query for the categories of every favourite provider (no N+1)
+    const services = await ProviderService.find({
+      providerId: { $in: validFavorites.map(f => f.providerId._id) }
+    }).select('providerId mainService.name minPrice').lean();
+    const serviceByProvider = new Map(services.map(sv => [sv.providerId.toString(), sv]));
 
     const formattedFavorites = validFavorites.map(fav => ({
       favoriteId: fav._id,
@@ -28,6 +38,10 @@ exports.getFavoriteProviders = async (req, res) => {
         name: fav.providerId.name,
         businessAddress: fav.providerId.businessAddress,
         startingPrice: fav.providerId.startingPrice,
+        category: serviceByProvider.get(fav.providerId._id.toString())?.mainService?.name || null,
+        isVerified: !!fav.providerId.isVerified,
+        latitude: fav.providerId.businessAddress?.coordinates?.coordinates?.[1] ?? null,
+        longitude: fav.providerId.businessAddress?.coordinates?.coordinates?.[0] ?? null,
         rating: fav.providerId.rating?.average || 0,
         ratingCount: fav.providerId.rating?.count || 0,
         contact: {
@@ -46,11 +60,10 @@ exports.getFavoriteProviders = async (req, res) => {
       count: formattedFavorites.length
     });
   } catch (error) {
-    console.error('Error fetching favorite providers:', error);
+    logger.error('Error fetching favorite providers:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch favorite providers',
-      error: error.message
     });
   }
 };
@@ -108,11 +121,10 @@ exports.addFavoriteProvider = async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Error adding favorite provider:', error);
+    logger.error('Error adding favorite provider:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to add provider to favorites',
-      error: error.message
     });
   }
 };
@@ -147,11 +159,10 @@ exports.removeFavoriteProvider = async (req, res) => {
       message: 'Provider removed from favorites'
     });
   } catch (error) {
-    console.error('Error removing favorite provider:', error);
+    logger.error('Error removing favorite provider:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to remove provider from favorites',
-      error: error.message
     });
   }
 };
@@ -172,11 +183,10 @@ exports.isFavorite = async (req, res) => {
       isFavorite: !!favorite
     });
   } catch (error) {
-    console.error('Error checking favorite status:', error);
+    logger.error('Error checking favorite status:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to check favorite status',
-      error: error.message
     });
   }
 };
@@ -211,11 +221,10 @@ exports.getFavoriteStatuses = async (req, res) => {
       data: statuses
     });
   } catch (error) {
-    console.error('Error checking favorite statuses:', error);
+    logger.error('Error checking favorite statuses:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to check favorite statuses',
-      error: error.message
     });
   }
 };

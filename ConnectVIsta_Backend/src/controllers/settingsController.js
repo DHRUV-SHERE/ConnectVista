@@ -60,6 +60,49 @@ exports.getSettings = catchAsync(async (req, res) => {
   });
 });
 
+const PREF_DEFAULTS = {
+  channels: { inApp: true, email: true, push: true, sms: false },
+  categories: { booking: true, payment: true, review: true, promotion: false }
+};
+// 'system', 'verification' and 'admin' notifications are always delivered
+const PREF_LOCKED = ['system', 'verification'];
+
+const shapePrefs = (stored) => ({
+  channels: { ...PREF_DEFAULTS.channels, ...((stored && stored.channels) || {}) },
+  categories: { ...PREF_DEFAULTS.categories, ...((stored && stored.categories) || {}) },
+  locked: PREF_LOCKED
+});
+
+/**
+ * Get own notification preferences
+ * @route GET /api/settings/notification-preferences
+ */
+exports.getNotificationPreferences = catchAsync(async (req, res) => {
+  const user = await User.findById(req.user.id).select('notificationPreferences').lean();
+  if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+  res.status(200).json({ success: true, data: shapePrefs(user.notificationPreferences) });
+});
+
+/**
+ * Update own notification preferences (partial update; unknown keys are stripped by validation)
+ * @route PUT /api/settings/notification-preferences
+ */
+exports.updateNotificationPreferences = catchAsync(async (req, res) => {
+  const set = {};
+  for (const group of ['channels', 'categories']) {
+    for (const [key, value] of Object.entries(req.body[group] || {})) {
+      set[`notificationPreferences.${group}.${key}`] = value;
+    }
+  }
+  const user = await User.findByIdAndUpdate(req.user.id, { $set: set }, { new: true }).select('notificationPreferences').lean();
+  if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+  res.status(200).json({
+    success: true,
+    message: 'Notification preferences updated',
+    data: shapePrefs(user.notificationPreferences)
+  });
+});
+
 /**
  * Update global settings (Admin only)
  */

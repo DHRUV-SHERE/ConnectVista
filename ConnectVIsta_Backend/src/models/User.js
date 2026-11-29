@@ -38,8 +38,27 @@ const userSchema = new mongoose.Schema({
   lastLogin: {
     type: Date
   },
-  resetPasswordToken: String,
-  resetPasswordExpires: Date,
+  // Bumped on "logout all devices": access tokens carry the version they were issued under
+  tokenVersion: {
+    type: Number,
+    default: 0
+  },
+  notificationPreferences: {
+    channels: {
+      inApp: { type: Boolean, default: true },
+      email: { type: Boolean, default: true },
+      push: { type: Boolean, default: true },
+      sms: { type: Boolean, default: false }
+    },
+    categories: {
+      booking: { type: Boolean, default: true },
+      payment: { type: Boolean, default: true },
+      review: { type: Boolean, default: true },
+      promotion: { type: Boolean, default: false }
+    }
+  },
+  resetPasswordToken: { type: String, select: false },
+  resetPasswordExpires: { type: Date, select: false },
   createdAt: {
     type: Date,
     default: Date.now
@@ -56,7 +75,7 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
   try {
     return await bcrypt.compare(candidatePassword, this.password);
   } catch (error) {
-    console.error('Password comparison error:', error);
+    require('../utils/logger').error('Password comparison error', { error: error.message });
     return false;
   }
 };
@@ -77,6 +96,11 @@ userSchema.set('toObject', {
     return ret;
   }
 });
+
+userSchema.index({ role: 1, isActive: 1, createdAt: -1 });
+userSchema.index({ phone: 1 });
+userSchema.index({ email: 1, createdAt: -1 });
+userSchema.index({ resetPasswordToken: 1 }, { sparse: true });
 
 const User = mongoose.model('User', userSchema);
 module.exports = User;

@@ -2,19 +2,23 @@ const ServiceProvider = require('../models/ServiceProvider');
 const WalletTransaction = require('../models/WalletTransaction');
 const PayoutRequest = require('../models/PayoutRequest');
 const GlobalSettings = require('../models/GlobalSettings');
-const catchAsync = require('../utils/catchAsync'); // Assuming this exists, if not use try-catch
+const paymentService = require('../services/paymentService');
+const logger = require('../utils/logger');
 
 // Get wallet balance and transactions
 exports.getWalletDetails = async (req, res) => {
   try {
-    const provider = await ServiceProvider.findOne({ userId: req.user.id });
+    const provider = await ServiceProvider.findOne({ userId: req.user.id })
+      .select('walletBalance pendingEarnings bankDetails')
+      .lean();
     if (!provider) {
       return res.status(404).json({ success: false, message: 'Provider not found' });
     }
 
     const transactions = await WalletTransaction.find({ providerId: provider._id })
       .sort({ createdAt: -1 })
-      .limit(50);
+      .limit(50)
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -26,46 +30,80 @@ exports.getWalletDetails = async (req, res) => {
       }
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Wallet controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
-// Top up wallet (Pre-paid credit for cash payments)
-exports.topUpWallet = async (req, res) => {
+// Step 1: Create Razorpay order for wallet top-up
+exports.createTopupOrder = async (req, res) => {
   try {
-    const { amount } = req.body;
-    if (!amount || amount <= 0) {
-      return res.status(400).json({ success: false, message: 'Valid amount is required' });
+    const amount = Math.round(Number(req.body.amount));
+    if (!Number.isFinite(amount) || amount < 1 || amount > 100000) {
+      return res.status(400).json({ success: false, message: 'Amount must be between 1 and 100000' });
     }
 
-    const provider = await ServiceProvider.findOne({ userId: req.user.id });
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id');
     if (!provider) {
       return res.status(404).json({ success: false, message: 'Provider not found' });
     }
 
-    // In a real app, this is where payment gateway logic happens
-    // For dummy, we just add it
-    provider.walletBalance += parseFloat(amount);
-    await provider.save();
-
-    const transaction = await WalletTransaction.create({
-      providerId: provider._id,
-      type: 'topup',
-      amount: parseFloat(amount),
-      balanceAfter: provider.walletBalance,
-      description: 'Wallet top-up (Dummy Payment)'
+    const order = await paymentService.createOrder({
+      userId: req.user.id,
+      type: 'wallet_topup',
+      amount,
+      receipt: `tp_${provider._id.toString().slice(-10)}_${Date.now().toString(36)}`,
+      notes: { providerId: provider._id.toString(), type: 'wallet_topup' }
     });
+
+    res.json({
+      success: true,
+      data: {
+        orderId: order.id,
+        amount,
+        currency: 'INR',
+        keyId: process.env.RAZORPAY_KEY_ID
+      }
+    });
+  } catch (error) {
+    logger.error('Create topup order error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not create payment order' });
+  }
+};
+
+// Step 2: Verify Razorpay payment and credit wallet (idempotent - a payment is credited once)
+exports.topUpWallet = async (req, res) => {
+  try {
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
+
+    const outcome = await paymentService.verifyAndFulfil({
+      userId: req.user.id,
+      type: 'wallet_topup',
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature
+    });
+    if (outcome.error) {
+      return res.status(outcome.error.status).json({ success: false, message: outcome.error.message });
+    }
+
+    if (outcome.alreadyProcessed) {
+      const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('walletBalance').lean();
+      return res.status(200).json({
+        success: true,
+        message: 'Payment already credited',
+        data: { newBalance: provider?.walletBalance }
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: 'Wallet topped up successfully',
-      data: {
-        newBalance: provider.walletBalance,
-        transaction
-      }
+      data: outcome.result
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Wallet top-up error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Payment verification failed' });
   }
 };
 
@@ -87,7 +125,8 @@ exports.updateBankDetails = async (req, res) => {
       message: 'Bank details updated successfully'
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Wallet controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
@@ -108,8 +147,8 @@ exports.requestPayout = async (req, res) => {
     }
 
     // Get global settings for min payout
-    const settings = await GlobalSettings.findOne() || { minPayoutAmount: 500 };
-    const minPayoutAmount = settings.minPayoutAmount;
+    const settings = (await GlobalSettings.findOne().lean()) || { minPayoutAmount: 500 };
+    const minPayoutAmount = settings.minPayoutAmount || 500;
 
     if (provider.pendingEarnings < minPayoutAmount) {
       return res.status(400).json({ 
@@ -118,28 +157,40 @@ exports.requestPayout = async (req, res) => {
       });
     }
 
+    // Atomically reserve exactly the amount we read ($inc, not $set 0, so earnings that arrive
+    // meanwhile are kept). The filter makes concurrent requests safe: only funds that exist are reserved.
     const amount = provider.pendingEarnings;
-    
-    // Create payout request
-    const payout = await PayoutRequest.create({
-      providerId: provider._id,
-      amount,
-      bankDetails: provider.bankDetails,
-      status: 'pending'
-    });
+    const reserved = await ServiceProvider.findOneAndUpdate(
+      { _id: provider._id, pendingEarnings: { $gte: amount } },
+      { $inc: { pendingEarnings: -amount } },
+      { new: true }
+    );
+    if (!reserved) {
+      return res.status(409).json({ success: false, message: 'Payout already requested or balance changed' });
+    }
 
-    // Deduct from pending earnings
-    provider.pendingEarnings = 0;
-    await provider.save();
+    // From here on any failure must give the reserved funds back and leave no half-created records
+    let payout;
+    try {
+      payout = await PayoutRequest.create({
+        providerId: provider._id,
+        amount,
+        bankDetails: provider.bankDetails,
+        status: 'pending'
+      });
 
-    // Create wallet transaction record for payout
-    await WalletTransaction.create({
-      providerId: provider._id,
-      type: 'payout',
-      amount: -amount,
-      balanceAfter: provider.walletBalance, // Note: Payout comes from pendingEarnings, not walletBalance
-      description: `Payout request created for ₹${amount}`
-    });
+      await WalletTransaction.create({
+        providerId: provider._id,
+        type: 'payout',
+        amount: -amount,
+        balanceAfter: provider.walletBalance, // Payout comes from pendingEarnings, not walletBalance
+        description: `Payout request created for ₹${amount}`
+      });
+    } catch (err) {
+      await ServiceProvider.updateOne({ _id: provider._id }, { $inc: { pendingEarnings: amount } });
+      if (payout) await PayoutRequest.deleteOne({ _id: payout._id });
+      throw err;
+    }
 
     res.status(200).json({
       success: true,
@@ -147,6 +198,7 @@ exports.requestPayout = async (req, res) => {
       data: payout
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Wallet controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };

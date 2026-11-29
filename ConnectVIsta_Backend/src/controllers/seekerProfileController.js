@@ -1,3 +1,4 @@
+const logger = require('../utils/logger');
 const ServiceSeeker = require('../models/ServiceSeeker');
 const User = require('../models/User');
 
@@ -18,7 +19,7 @@ const getSeekerProfile = async (req, res) => {
       data: { seeker }
     });
   } catch (error) {
-    console.error('Get seeker profile error:', error);
+    logger.error('Get seeker profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch seeker profile'
@@ -89,11 +90,10 @@ const updateSeekerProfile = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update seeker profile error:', error);
+    logger.error('Update seeker profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update seeker profile',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
@@ -136,7 +136,7 @@ const updateLocation = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update location error:', error);
+    logger.error('Update location error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to update location'
@@ -167,7 +167,7 @@ const clearLocation = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Clear location error:', error);
+    logger.error('Clear location error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to clear location'

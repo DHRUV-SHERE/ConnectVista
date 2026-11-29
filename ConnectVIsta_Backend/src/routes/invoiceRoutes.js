@@ -1,14 +1,19 @@
 const express = require('express');
 const router = express.Router();
-const { generateInvoice, getProviderInvoices, getSeekerInvoices, completeOnlinePayment } = require('../controllers/invoiceController');
+const { generateInvoice, getProviderInvoices, getSeekerInvoices, completeOnlinePayment, createInvoicePaymentOrder, verifyInvoicePayment } = require('../controllers/invoiceController');
 const auth = require('../middleware/auth');
+const { validate, validateParams, schemas } = require('../middleware/validate');
+const { paymentLimiter } = require('../middleware/security');
 
 // Provider Invoice Routes
-router.post('/generate', auth(['provider']), generateInvoice);
-router.post('/complete-payment/:invoiceId', auth(['provider']), completeOnlinePayment);
+router.post('/generate', auth(['provider']), validate(schemas.generateInvoice), generateInvoice);
+// DISABLED (410): the simulated QR auto-confirm was replaced by the seeker-paid Razorpay flow below
+router.post('/complete-payment/:invoiceId', validateParams(['invoiceId']), auth(['provider']), completeOnlinePayment);
 router.get('/provider', auth(['provider']), getProviderInvoices);
 
 // Seeker Invoice Routes
 router.get('/seeker', auth(['seeker']), getSeekerInvoices);
+router.post('/:id/pay/order', paymentLimiter, validateParams(['id']), auth(['seeker']), createInvoicePaymentOrder);
+router.post('/:id/pay/verify', paymentLimiter, validateParams(['id']), auth(['seeker']), validate(schemas.razorpayVerify), verifyInvoicePayment);
 
 module.exports = router;

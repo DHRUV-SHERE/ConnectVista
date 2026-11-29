@@ -132,6 +132,13 @@ const serviceProviderSchema = new mongoose.Schema({
     min: [0, 'Wallet balance cannot be negative']
   },
 
+  // Recent online payment ids already credited to this provider (atomic idempotency guard; capped)
+  appliedPaymentIds: {
+    type: [String],
+    default: undefined,
+    select: false
+  },
+
   pendingEarnings: {
     type: Number,
     default: 0, // Online earnings waiting for weekly payout
@@ -199,7 +206,10 @@ const serviceProviderSchema = new mongoose.Schema({
 serviceProviderSchema.index({ 'businessAddress.coordinates': '2dsphere' });
 // serviceProviderSchema.index({ userId: 1 });
 serviceProviderSchema.index({ isVerified: 1 });
-serviceProviderSchema.index({ rating: -1 });
+serviceProviderSchema.index({ 'rating.average': -1 });
+serviceProviderSchema.index({ isVerified: 1, verificationStatus: 1 });
+serviceProviderSchema.index({ totalEarnings: -1 });
+serviceProviderSchema.index({ createdAt: -1 });
 serviceProviderSchema.index({ businessName: 'text', description: 'text' });
 serviceProviderSchema.index({ 'businessAddress.city': 1 });
 serviceProviderSchema.index({ 'businessAddress.state': 1 });

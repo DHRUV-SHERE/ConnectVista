@@ -61,5 +61,8 @@ contactSubmissionSchema.pre('save', async function() {
   this.updatedAt = Date.now();
 });
 
+contactSubmissionSchema.index({ status: 1, createdAt: -1 });
+contactSubmissionSchema.index({ createdAt: -1 });
+
 const ContactSubmission = mongoose.model('ContactSubmission', contactSubmissionSchema);
 module.exports = ContactSubmission;

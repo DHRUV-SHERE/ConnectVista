@@ -1,3 +1,6 @@
+const { escapeRegex, parsePagination } = require('../utils/pagination');
+const { applyDateRange, buildPagination } = require('../utils/dateRange');
+const { notifyAdmins } = require('../services/notificationService');
 const ProviderSupportRequest = require('../models/ProviderSupportRequest');
 const ServiceProvider = require('../models/ServiceProvider');
 const catchAsync = require('../utils/catchAsync');
@@ -34,6 +37,14 @@ exports.createSupportRequest = catchAsync(async (req, res) => {
     category: category || 'other',
     priority: priority || 'medium',
     attachments: attachments || []
+  });
+
+  notifyAdmins({
+    title: 'New Support Ticket',
+    message: `${provider.businessName || 'A provider'}: ${String(title).slice(0, 100)}`,
+    type: priority === 'urgent' || priority === 'high' ? 'warning' : 'info',
+    actionUrl: '/admin/support',
+    metadata: { kind: 'support', requestId: supportRequest._id, priority: supportRequest.priority }
   });
 
   res.status(201).json({
@@ -97,11 +108,12 @@ exports.getProviderSupportRequests = catchAsync(async (req, res) => {
  * Get all support requests (Admin only)
  */
 exports.getAllSupportRequests = catchAsync(async (req, res) => {
-  const { page = 1, limit = 10, status, category, priority, search } = req.query;
-  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const { status, category, priority, search } = req.query;
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 100 });
 
   // Build filter
   const filter = {};
+  applyDateRange(filter, req.query, 'createdAt');
 
   if (status) {
     filter.status = status;
@@ -113,9 +125,17 @@ exports.getAllSupportRequests = catchAsync(async (req, res) => {
     filter.priority = priority;
   }
   if (search) {
+    // also match the provider's business/owner name
+    const providers = await ServiceProvider.find({
+      $or: [
+        { businessName: { $regex: escapeRegex(search), $options: 'i' } },
+        { name: { $regex: escapeRegex(search), $options: 'i' } }
+      ]
+    }).select('_id').limit(200).lean();
     filter.$or = [
-      { title: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } }
+      { title: { $regex: escapeRegex(search), $options: 'i' } },
+      { description: { $regex: escapeRegex(search), $options: 'i' } },
+      ...(providers.length ? [{ providerId: { $in: providers.map((p) => p._id) } }] : [])
     ];
   }
 
@@ -124,17 +144,12 @@ exports.getAllSupportRequests = catchAsync(async (req, res) => {
     .populate('providerId', 'name businessName email')
     .sort({ priority: 1, createdAt: -1 })
     .skip(skip)
-    .limit(parseInt(limit));
+    .limit(limit);
 
   res.status(200).json({
     success: true,
     data: requests,
-    pagination: {
-      total,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      pages: Math.ceil(total / parseInt(limit))
-    }
+    pagination: buildPagination(total, page, limit)
   });
 });
 
@@ -150,6 +165,15 @@ exports.getSupportRequestById = catchAsync(async (req, res) => {
       success: false,
       message: 'Support request not found'
     });
+  }
+
+  // Providers may only read their own tickets (admins can read all)
+  if (req.user.role !== 'admin') {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean();
+    const ownerId = request.providerId?._id || request.providerId;
+    if (!provider || !ownerId || ownerId.toString() !== provider._id.toString()) {
+      return res.status(404).json({ success: false, message: 'Support request not found' });
+    }
   }
 
   res.status(200).json({

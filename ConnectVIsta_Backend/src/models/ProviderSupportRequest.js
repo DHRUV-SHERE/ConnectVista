@@ -67,6 +67,7 @@ const providerSupportRequestSchema = new mongoose.Schema({
 // Index for better query performance
 providerSupportRequestSchema.index({ providerId: 1, status: 1 });
 providerSupportRequestSchema.index({ createdAt: -1 });
+providerSupportRequestSchema.index({ status: 1, createdAt: -1 });
 providerSupportRequestSchema.index({ priority: 1, status: 1 });
 
 // Update updatedAt before saving

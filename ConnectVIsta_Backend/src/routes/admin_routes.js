@@ -2,23 +2,64 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const adminController = require('../controllers/admin_controller');
+const extra = require('../controllers/adminExtraController');
+const payments = require('../controllers/adminPaymentController');
+const { validate, validateParams, scalarQuery, schemas } = require('../middleware/validate');
 
-router.get('/dashboard/stats', auth(['admin']), adminController.getDashboardStats);
+// Every admin route requires an authenticated admin
+router.use(auth(['admin']));
+// ?x=a&x=b / ?x[$ne]=1 would otherwise reach Mongoose as arrays/objects (CastError -> 500)
+router.use(scalarQuery);
 
-router.get('/users', auth(['admin']), adminController.getAllUsers);
+// Dashboard / stats
+router.get('/dashboard/stats', adminController.getDashboardStats);
+router.get('/stats/dashboard', extra.getDashboard);
 
-router.get('/providers', auth(['admin']), adminController.getAllProviders);
+// Users (list endpoints accept search, from, to, page, limit<=100)
+router.get('/users', adminController.getAllUsers);
+router.get('/providers', adminController.getAllProviders);
+router.get('/seekers', adminController.getAllSeekers);
+router.post('/users/bulk-status', validate(schemas.bulkUserStatus), extra.bulkUserStatus);
+router.patch('/users/:id/status', validateParams(['id']), validate(schemas.userStatus), adminController.updateUserStatus);
 
-router.get('/seekers', auth(['admin']), adminController.getAllSeekers);
+// Bookings / revenue
+router.get('/bookings', adminController.getAllBookings);
+router.get('/revenue', adminController.getRevenueData);
 
-router.patch('/users/:id/status', auth(['admin']), adminController.updateUserStatus);
+// Verifications
+router.get('/verifications', adminController.getVerifications);
+router.post('/verifications/bulk', validate(schemas.bulkVerification), extra.bulkVerification);
+router.patch('/verifications/:id', validateParams(['id']), validate(schemas.verificationUpdate), adminController.updateVerification);
+router.patch(
+  '/verifications/:id/documents/:docId',
+  validateParams(['id', 'docId']),
+  validate(schemas.verificationDocUpdate),
+  extra.updateVerificationDocument
+);
 
-router.get('/bookings', auth(['admin']), adminController.getAllBookings);
+// Review moderation
+router.get('/reviews', extra.getReviews);
+router.patch('/reviews/:id/flag', validateParams(['id']), validate(schemas.reviewFlag), extra.flagReview);
+router.patch('/reviews/:id/unflag', validateParams(['id']), extra.unflagReview);
+router.patch('/reviews/:id/hide', validateParams(['id']), validate(schemas.reviewHide), extra.hideReview);
+router.patch('/reviews/:id/unhide', validateParams(['id']), extra.unhideReview);
+router.delete('/reviews/:id', validateParams(['id']), extra.deleteReview);
 
-router.get('/revenue', auth(['admin']), adminController.getRevenueData);
+// Service catalog
+router.get('/services', extra.listServices);
+router.post('/services', validate(schemas.adminServiceCreate), extra.createService);
+router.put('/services/:id', validateParams(['id']), validate(schemas.adminServiceUpdate), extra.updateService);
+router.delete('/services/:id', validateParams(['id']), extra.deleteService);
 
-router.get('/verifications', auth(['admin']), adminController.getVerifications);
+// Refunds for captured payments that could not be applied
+router.get('/payments/refund-required', payments.listRefundRequired);
+router.post('/payments/:id/refund', validateParams(['id']), validate(schemas.refundPayment), payments.refundPayment);
 
-router.patch('/verifications/:id', auth(['admin']), adminController.updateVerification);
+// Provider payouts
+router.get('/payouts', payments.listPayouts);
+router.patch('/payouts/:id', validateParams(['id']), validate(schemas.payoutUpdate), payments.updatePayout);
+
+// Admin notification feed
+router.get('/notifications', extra.getAdminNotifications);
 
 module.exports = router;

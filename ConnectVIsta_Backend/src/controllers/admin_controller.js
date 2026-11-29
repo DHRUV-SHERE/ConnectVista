@@ -1,3 +1,6 @@
+const logger = require('../utils/logger');
+const { escapeRegex, parsePagination } = require('../utils/pagination');
+const { applyDateRange, parseDateRange, buildPagination } = require('../utils/dateRange');
 const User = require('../models/User');
 const ServiceProvider = require('../models/ServiceProvider');
 const ServiceSeeker = require('../models/ServiceSeeker');
@@ -5,6 +8,24 @@ const Booking = require('../models/Booking');
 const Subscription = require('../models/Subscription');
 const ProviderVerification = require('../models/ProviderVerification');
 const ProviderService = require('../models/ProviderService');
+const { revokeUserSessions } = require('./../services/sessionService');
+const { createNotification } = require('../services/notificationService');
+
+const PAID = ['paid', 'fully-paid', 'visiting-paid'];
+// Secrets / internal counters that must never reach the admin UI
+const USER_HIDDEN = '-password -resetPasswordToken -resetPasswordExpires -tokenVersion -__v';
+const rx = (search) => ({ $regex: escapeRegex(search), $options: 'i' });
+const getSearch = (query) => (typeof query.search === 'string' ? query.search.trim() : '');
+const serverError = (res) => res.status(500).json({ success: false, message: 'Server error' });
+
+/** User ids whose email or phone matches `search`. */
+const userIdsByContact = async (search) => {
+  const users = await User.find({ $or: [{ email: rx(search) }, { phone: rx(search) }] })
+    .select('_id')
+    .limit(500)
+    .lean();
+  return users.map((u) => u._id);
+};
 
 const getDashboardStats = async (req, res) => {
   try {
@@ -21,11 +42,11 @@ const getDashboardStats = async (req, res) => {
       ServiceSeeker.countDocuments(),
       Booking.countDocuments(),
       Booking.countDocuments({ status: 'completed' }),
-      ProviderVerification.countDocuments({ status: 'pending' })
+      ProviderVerification.countDocuments({ overallStatus: 'pending' })
     ]);
 
     const revenue = await Booking.aggregate([
-      { $match: { status: 'completed', paymentStatus: { $in: ['paid', 'fully-paid', 'visiting-paid'] } } },
+      { $match: { status: 'completed', paymentStatus: { $in: PAID } } },
       { $group: { _id: null, total: { $sum: '$platformFee' } } }
     ]);
 
@@ -42,307 +63,375 @@ const getDashboardStats = async (req, res) => {
       }
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Dashboard stats error:', { error: error.message });
+    serverError(res);
   }
 };
 
+/**
+ * GET /api/admin/users?role&status=active|inactive&search&from&to&page&limit
+ * search matches email, phone and the profile (provider/seeker) name.
+ */
 const getAllUsers = async (req, res) => {
   try {
-    const { role, status, search, page = 1, limit = 20 } = req.query;
-    
+    const { role, status } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+
     const query = {};
     if (role) query.role = role;
     if (status) query.isActive = status === 'active';
+    applyDateRange(query, req.query, 'createdAt');
 
-    const users = await User.find(query)
-      .select('-password')
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+    const search = getSearch(req.query);
+    if (search) {
+      const [providers, seekers] = await Promise.all([
+        ServiceProvider.find({ $or: [{ businessName: rx(search) }, { name: rx(search) }] }).select('userId').limit(500).lean(),
+        ServiceSeeker.find({ name: rx(search) }).select('userId').limit(500).lean()
+      ]);
+      query.$or = [
+        { email: rx(search) },
+        { phone: rx(search) },
+        { _id: { $in: [...providers, ...seekers].map((p) => p.userId).filter(Boolean) } }
+      ];
+    }
 
-    const total = await User.countDocuments(query);
+    const [users, total] = await Promise.all([
+      User.find(query).select(USER_HIDDEN).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      User.countDocuments(query)
+    ]);
 
-    const userIds = users.map(u => u._id);
-    const providers = await ServiceProvider.find({ userId: { $in: userIds } })
-      .populate('userId', 'email phone');
+    const userIds = users.map((u) => u._id);
+    const [providers, seekers] = await Promise.all([
+      ServiceProvider.find({ userId: { $in: userIds } }).populate('userId', 'email phone'),
+      ServiceSeeker.find({ userId: { $in: userIds } }).populate('userId', 'email phone')
+    ]);
+    const idOf = (p) => String(p.userId?._id || p.userId);
+    const providerByUser = new Map(providers.map((p) => [idOf(p), p]));
+    const seekerByUser = new Map(seekers.map((s) => [idOf(s), s]));
 
-    const seekers = await ServiceSeeker.find({ userId: { $in: userIds } })
-      .populate('userId', 'email phone');
-
-    const enrichedUsers = users.map(user => {
-      const provider = providers.find(p => {
-        const pUserId = p.userId._id || p.userId;
-        return pUserId.toString() === user._id.toString();
-      });
-      const seeker = seekers.find(s => {
-        const sUserId = s.userId._id || s.userId;
-        return sUserId.toString() === user._id.toString();
-      });
-      
+    const enrichedUsers = users.map((user) => {
+      const provider = providerByUser.get(String(user._id));
+      const seeker = seekerByUser.get(String(user._id));
       return {
         ...user.toObject(),
-        profile: provider ? provider.toObject() : (seeker ? seeker.toObject() : null)
+        profile: provider ? provider.toObject() : seeker ? seeker.toObject() : null
       };
     });
 
-    res.json({
-      success: true,
-      data: enrichedUsers,
-      pagination: { total, page: parseInt(page), pages: Math.ceil(total / limit) }
-    });
+    res.json({ success: true, data: enrichedUsers, pagination: buildPagination(total, page, limit) });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Get users error:', { error: error.message });
+    serverError(res);
   }
 };
 
+/**
+ * GET /api/admin/providers?status=<verificationStatus>&search&from&to&page&limit
+ */
 const getAllProviders = async (req, res) => {
   try {
-    const { status, search, page = 1, limit = 20 } = req.query;
-    
+    const { status } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+
     const query = {};
     if (status) query.verificationStatus = status;
+    applyDateRange(query, req.query, 'createdAt');
 
-    const providers = await ServiceProvider.find(query)
-      .populate('userId', 'email phone isActive createdAt')
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+    const search = getSearch(req.query);
+    if (search) {
+      const userIds = await userIdsByContact(search);
+      query.$or = [{ businessName: rx(search) }, { name: rx(search) }, { userId: { $in: userIds } }];
+    }
 
-    // Get services for each provider
-    const providerIds = providers.map(p => p._id);
-    const providerServices = await ProviderService.find({ providerId: { $in: providerIds } });
+    const [providers, total] = await Promise.all([
+      ServiceProvider.find(query)
+        .populate('userId', 'email phone isActive createdAt')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      ServiceProvider.countDocuments(query)
+    ]);
 
-    const formattedProviders = providers.map(p => {
+    const providerServices = await ProviderService.find({ providerId: { $in: providers.map((p) => p._id) } });
+    const serviceByProvider = new Map(providerServices.map((s) => [String(s.providerId), s]));
+
+    const formattedProviders = providers.map((p) => {
       const provider = p.toObject();
-      const service = providerServices.find(s => s.providerId.toString() === p._id.toString());
-      provider.service = service?.mainService?.name || 'N/A';
+      provider.service = serviceByProvider.get(String(p._id))?.mainService?.name || 'N/A';
       return provider;
     });
 
-    const total = await ServiceProvider.countDocuments(query);
-
-    res.json({
-      success: true,
-      data: formattedProviders,
-      pagination: { total, page: parseInt(page), pages: Math.ceil(total / limit) }
-    });
+    res.json({ success: true, data: formattedProviders, pagination: buildPagination(total, page, limit) });
   } catch (error) {
-    console.error('Get providers error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Get providers error:', { error: error.message });
+    serverError(res);
   }
 };
 
+/**
+ * GET /api/admin/seekers?status=active|inactive&search&from&to&page&limit
+ */
 const getAllSeekers = async (req, res) => {
   try {
-    const { status, search, page = 1, limit = 20 } = req.query;
-    
-    // We want to filter by status (User.isActive) and search (ServiceSeeker.name or User.email)
-    // For simplicity, we fetch seekers and populate user, then we can filter
-    // If we want efficient filtering, we should use aggregation or filter users first
-    
-    let userQuery = {};
-    if (status) {
-      userQuery.isActive = status === 'active';
-    }
+    const { status } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
 
-    // First find matching users if status or search-by-email is provided
-    let matchedUserIds = null;
-    if (status || (search && search.includes('@'))) {
-      if (search && search.includes('@')) {
-        userQuery.email = { $regex: search, $options: 'i' };
+    const seekerQuery = {};
+    applyDateRange(seekerQuery, req.query, 'createdAt');
+
+    // status lives on User; search can hit name (seeker) or email/phone (user)
+    const search = getSearch(req.query);
+    let userFilter = null;
+    if (status) userFilter = { isActive: status === 'active' };
+    if (userFilter) {
+      const ids = await User.find({ role: 'seeker', ...userFilter }).select('_id').lean();
+      seekerQuery.userId = { $in: ids.map((u) => u._id) };
+    }
+    if (search) {
+      const contactIds = await userIdsByContact(search);
+      const or = [{ name: rx(search) }, { userId: { $in: contactIds } }];
+      // keep the status constraint when both are present
+      if (seekerQuery.userId) {
+        seekerQuery.$and = [{ userId: seekerQuery.userId }, { $or: or }];
+        delete seekerQuery.userId;
+      } else {
+        seekerQuery.$or = or;
       }
-      const users = await User.find(userQuery).select('_id');
-      matchedUserIds = users.map(u => u._id);
     }
 
-    let seekerQuery = {};
-    if (matchedUserIds) {
-      seekerQuery.userId = { $in: matchedUserIds };
-    }
-    if (search && !search.includes('@')) {
-      seekerQuery.name = { $regex: search, $options: 'i' };
-    }
-
-    const seekers = await ServiceSeeker.find(seekerQuery)
-      .populate('userId', 'email phone isActive createdAt')
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
-
-    // Get booking counts for each seeker
-    const seekerIds = seekers.map(s => s._id);
-    const bookingCounts = await Booking.aggregate([
-      { $match: { seekerId: { $in: seekerIds } } },
-      { $group: { _id: '$seekerId', count: { $sum: 1 } } }
+    const [seekers, total] = await Promise.all([
+      ServiceSeeker.find(seekerQuery)
+        .populate('userId', 'email phone isActive createdAt')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      ServiceSeeker.countDocuments(seekerQuery)
     ]);
 
-    const seekersWithBookings = seekers.map(seeker => {
-      const bookingData = bookingCounts.find(b => b._id.toString() === seeker._id.toString());
-      const seekerObj = seeker.toObject();
-      
-      return {
-        ...seekerObj,
-        totalBookings: bookingData?.count || 0
-      };
-    });
+    const bookingCounts = await Booking.aggregate([
+      { $match: { seekerId: { $in: seekers.map((s) => s._id) } } },
+      { $group: { _id: '$seekerId', count: { $sum: 1 } } }
+    ]);
+    const countBySeeker = new Map(bookingCounts.map((b) => [String(b._id), b.count]));
 
-    const total = await ServiceSeeker.countDocuments(seekerQuery);
+    const seekersWithBookings = seekers.map((seeker) => ({
+      ...seeker.toObject(),
+      totalBookings: countBySeeker.get(String(seeker._id)) || 0
+    }));
 
-    res.json({
-      success: true,
-      data: seekersWithBookings,
-      pagination: { total, page: parseInt(page), pages: Math.ceil(total / limit) }
-    });
+    res.json({ success: true, data: seekersWithBookings, pagination: buildPagination(total, page, limit) });
   } catch (error) {
-    console.error('Get seekers error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Get seekers error:', { error: error.message });
+    serverError(res);
   }
 };
 
+/**
+ * PATCH /api/admin/users/:id/status  { isActive }
+ * Suspending also revokes every refresh token / outstanding access token and drops live sockets.
+ */
 const updateUserStatus = async (req, res) => {
   try {
     const { isActive } = req.body;
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
-      { isActive },
-      { new: true }
-    ).select('-password');
+    if (req.params.id === req.user.id) {
+      return res.status(400).json({ success: false, message: 'You cannot change your own account status' });
+    }
+    const user = await User.findByIdAndUpdate(req.params.id, { isActive }, { new: true }).select(USER_HIDDEN);
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    if (isActive === false) {
+      await revokeUserSessions(user._id);
+    }
+
     res.json({ success: true, data: user });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Update user status error:', { error: error.message });
+    serverError(res);
   }
 };
 
+/**
+ * GET /api/admin/bookings?status&paymentStatus&search&from&to&dateField=createdAt|bookingDate&page&limit
+ * search: booking id, seeker name, provider business name, service name
+ */
 const getAllBookings = async (req, res) => {
   try {
-    const { status, paymentStatus, page = 1, limit = 20 } = req.query;
-    
+    const { status, paymentStatus } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+
     const query = {};
     if (status) query.status = status;
     if (paymentStatus) query.paymentStatus = paymentStatus;
+    applyDateRange(query, req.query, req.query.dateField === 'bookingDate' ? 'bookingDate' : 'createdAt');
 
-    const bookings = await Booking.find(query)
-      .populate('seekerId', 'name email phone')
-      .populate('providerId', 'businessName')
-      .populate('serviceId', 'name')
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+    const search = getSearch(req.query);
+    if (search) {
+      const [seekers, providers] = await Promise.all([
+        ServiceSeeker.find({ name: rx(search) }).select('_id').limit(300).lean(),
+        ServiceProvider.find({ $or: [{ businessName: rx(search) }, { name: rx(search) }] }).select('_id').limit(300).lean()
+      ]);
+      const or = [];
+      if (/^[a-f\d]{24}$/i.test(search)) or.push({ _id: search });
+      if (seekers.length) or.push({ seekerId: { $in: seekers.map((s) => s._id) } });
+      if (providers.length) or.push({ providerId: { $in: providers.map((p) => p._id) } });
+      query.$or = or.length ? or : [{ _id: null }];
+    }
 
-    const total = await Booking.countDocuments(query);
+    const [bookings, total] = await Promise.all([
+      Booking.find(query)
+        .populate('seekerId', 'name email phone')
+        .populate('providerId', 'businessName')
+        .populate('serviceId', 'name')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      Booking.countDocuments(query)
+    ]);
 
-    res.json({
-      success: true,
-      data: bookings,
-      pagination: { total, page: parseInt(page), pages: Math.ceil(total / limit) }
-    });
+    res.json({ success: true, data: bookings, pagination: buildPagination(total, page, limit) });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Get bookings error:', { error: error.message });
+    serverError(res);
   }
 };
 
+const monthLabel = (y, m) => `${y}-${String(m).padStart(2, '0')}`;
+
+/**
+ * GET /api/admin/revenue?period=7days|30days|6months|12months&from&to
+ * Respects the period (or explicit from/to). monthlyRevenue is chronological across year boundaries;
+ * each row keeps `_id` (month number) for older clients and adds `year` and `label` (YYYY-MM).
+ * dailyRevenue is added for ranges up to ~31 days.
+ */
 const getRevenueData = async (req, res) => {
   try {
     const { period = '6months' } = req.query;
 
-    let dateFilter = new Date();
+    const now = new Date();
+    let dateFilter = new Date(now);
     if (period === '7days') dateFilter.setDate(dateFilter.getDate() - 7);
-    else if (period === '30days') dateFilter.setMonth(dateFilter.getMonth() - 1);
+    else if (period === '30days') dateFilter.setDate(dateFilter.getDate() - 30);
     else if (period === '6months') dateFilter.setMonth(dateFilter.getMonth() - 6);
     else dateFilter.setFullYear(dateFilter.getFullYear() - 1);
 
-    // 1. Booking Revenue (Completed & Paid - platform gets the platformFee)
-    const bookingRevenue = await Booking.aggregate([
-      { $match: { status: 'completed', paymentStatus: { $in: ['paid', 'fully-paid', 'visiting-paid'] }, createdAt: { $gte: dateFilter } } },
-      { $group: { _id: null, total: { $sum: '$platformFee' }, count: { $sum: 1 } } }
-    ]);
+    // explicit range overrides the preset
+    const custom = parseDateRange(req.query);
+    const rangeFrom = (custom && custom.$gte) || dateFilter;
+    const rangeTo = (custom && custom.$lte) || now;
+    const createdAt = { $gte: rangeFrom, $lte: rangeTo };
 
-    // 2. Subscription Revenue
-    const subscriptionRevenue = await Subscription.aggregate([
-      { $match: { createdAt: { $gte: dateFilter } } },
-      { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }
-    ]);
+    const bookingMatch = { status: 'completed', paymentStatus: { $in: PAID }, createdAt };
+    const subMatch = { createdAt };
 
-    // 3. Monthly Revenue (Combined Bookings and Subscriptions)
-    const monthlyBookings = await Booking.aggregate([
-      { $match: { status: 'completed', paymentStatus: { $in: ['paid', 'fully-paid', 'visiting-paid'] }, createdAt: { $gte: dateFilter } } },
-      {
-        $group: {
-          _id: { $month: '$createdAt' },
-          total: { $sum: '$platformFee' },
-          count: { $sum: 1 }
+    const spanDays = (rangeTo - rangeFrom) / (24 * 60 * 60 * 1000);
+    const wantDaily = spanDays <= 31;
+
+    const [
+      bookingRevenue,
+      subscriptionRevenue,
+      monthlyBookings,
+      monthlySubscriptions,
+      dailyBookings,
+      dailySubscriptions
+    ] = await Promise.all([
+      Booking.aggregate([{ $match: bookingMatch }, { $group: { _id: null, total: { $sum: '$platformFee' }, count: { $sum: 1 } } }]),
+      Subscription.aggregate([{ $match: subMatch }, { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }]),
+      Booking.aggregate([
+        { $match: bookingMatch },
+        {
+          $group: {
+            _id: { y: { $year: '$createdAt' }, m: { $month: '$createdAt' } },
+            total: { $sum: '$platformFee' },
+            count: { $sum: 1 }
+          }
         }
-      }
-    ]);
-
-    const monthlySubscriptions = await Subscription.aggregate([
-      { $match: { createdAt: { $gte: dateFilter } } },
-      {
-        $group: {
-          _id: { $month: '$createdAt' },
-          total: { $sum: '$amount' },
-          count: { $sum: 1 }
+      ]),
+      Subscription.aggregate([
+        { $match: subMatch },
+        {
+          $group: {
+            _id: { y: { $year: '$createdAt' }, m: { $month: '$createdAt' } },
+            total: { $sum: '$amount' },
+            count: { $sum: 1 }
+          }
         }
-      }
+      ]),
+      wantDaily
+        ? Booking.aggregate([
+            { $match: bookingMatch },
+            { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, total: { $sum: '$platformFee' }, count: { $sum: 1 } } }
+          ])
+        : [],
+      wantDaily
+        ? Subscription.aggregate([
+            { $match: subMatch },
+            { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, total: { $sum: '$amount' }, count: { $sum: 1 } } }
+          ])
+        : []
     ]);
 
-    // Merge monthly data
-    const months = [];
-    const now = new Date();
-    for (let i = 0; i < 6; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      months.push(d.getMonth() + 1);
+    // Chronological month list from the start of the range to its end (crosses year boundaries correctly)
+    const monthKeys = [];
+    const cursor = new Date(Date.UTC(rangeFrom.getUTCFullYear(), rangeFrom.getUTCMonth(), 1));
+    const last = new Date(Date.UTC(rangeTo.getUTCFullYear(), rangeTo.getUTCMonth(), 1));
+    while (cursor <= last && monthKeys.length < 60) {
+      monthKeys.push({ y: cursor.getUTCFullYear(), m: cursor.getUTCMonth() + 1 });
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1);
     }
-    
-    const combinedMonthly = months.map(month => {
-      const b = monthlyBookings.find(m => m._id === month) || { total: 0, count: 0 };
-      const s = monthlySubscriptions.find(m => m._id === month) || { total: 0, count: 0 };
+    const find = (rows, k) => rows.find((r) => r._id.y === k.y && r._id.m === k.m) || { total: 0, count: 0 };
+    const combinedMonthly = monthKeys.map((k) => {
+      const b = find(monthlyBookings, k);
+      const s = find(monthlySubscriptions, k);
       return {
-        _id: month,
+        _id: k.m,
+        year: k.y,
+        label: monthLabel(k.y, k.m),
         total: b.total + s.total,
         bookings: b.total,
         subscriptions: s.total,
         bookingsCount: b.count,
         subsCount: s.count
       };
-    }).sort((a, b) => a._id - b._id);
+    });
 
-    // 4. Top Providers by Earnings (Jobs + Subscriptions - wait, usually just jobs)
-    const topProviders = await ServiceProvider.find()
-      .populate('userId', 'email')
-      .sort({ totalEarnings: -1 })
-      .limit(5);
+    let dailyRevenue;
+    if (wantDaily) {
+      const map = new Map();
+      dailyBookings.forEach((d) => map.set(d._id, { date: d._id, total: d.total, bookings: d.total, subscriptions: 0 }));
+      dailySubscriptions.forEach((d) => {
+        const row = map.get(d._id) || { date: d._id, total: 0, bookings: 0, subscriptions: 0 };
+        row.subscriptions += d.total;
+        row.total += d.total;
+        map.set(d._id, row);
+      });
+      dailyRevenue = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
+    }
 
-    // 5. Recent Transactions (Combined)
-    const recentBookings = await Booking.find({ paymentStatus: { $in: ['paid', 'fully-paid', 'visiting-paid'] } })
+    const topProviders = await ServiceProvider.find().populate('userId', 'email').sort({ totalEarnings: -1 }).limit(5);
+
+    const recentBookings = await Booking.find({ paymentStatus: { $in: PAID }, createdAt })
       .populate('providerId', 'businessName email phone city')
       .sort({ createdAt: -1 })
       .limit(5);
-
-    const recentSubs = await Subscription.find()
+    const recentSubs = await Subscription.find(subMatch)
       .populate('providerId', 'businessName email phone city')
       .sort({ createdAt: -1 })
       .limit(10);
 
     const transactions = [
-      ...recentBookings.map(b => ({
+      ...recentBookings.map((b) => ({
         _id: b._id,
         type: 'booking',
         amount: b.platformFee,
         status: b.status,
         providerId: b.providerId,
-        paymentDetails: {
-          transactionId: `BK-${b._id.toString().slice(-6)}`,
-          method: 'online'
-        },
+        paymentDetails: { transactionId: `BK-${b._id.toString().slice(-6)}`, method: 'online' },
         createdAt: b.createdAt
       })),
-      ...recentSubs.map(s => ({
+      ...recentSubs.map((s) => ({
         _id: s._id,
         type: 'subscription',
         amount: s.amount,
@@ -355,103 +444,146 @@ const getRevenueData = async (req, res) => {
         endDate: s.endDate,
         createdAt: s.createdAt
       }))
-    ].sort((a, b) => b.createdAt - a.createdAt).slice(0, 15);
+    ]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 15);
 
-    // 6. Plan Distribution
-    const planDist = await Subscription.aggregate([
-      { $group: { _id: '$plan', value: { $sum: 1 } } }
-    ]);
+    const planDist = await Subscription.aggregate([{ $group: { _id: '$plan', value: { $sum: 1 } } }]);
 
     res.json({
       success: true,
       data: {
-        totalRevenue: (bookingRevenue[0]?.total || 0),
-        subscriptionRevenue: (subscriptionRevenue[0]?.total || 0),
+        period,
+        range: { from: rangeFrom, to: rangeTo },
+        totalRevenue: bookingRevenue[0]?.total || 0,
+        subscriptionRevenue: subscriptionRevenue[0]?.total || 0,
         monthlyRevenue: combinedMonthly,
+        ...(dailyRevenue ? { dailyRevenue } : {}),
         topProviders,
         recentTransactions: transactions,
-        planDistribution: planDist.map(p => ({ name: p._id, value: p.value }))
+        planDistribution: planDist.map((p) => ({ name: p._id, value: p.value }))
       }
     });
   } catch (error) {
-    console.error('Revenue Data Error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Revenue Data Error:', { error: error.message });
+    serverError(res);
   }
 };
 
+/**
+ * GET /api/admin/verifications?status&search&from&to&page&limit
+ */
 const getVerifications = async (req, res) => {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
-    
+    const { status } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+
     const query = {};
     if (status) query.overallStatus = status;
+    applyDateRange(query, req.query, 'createdAt');
 
-    const verifications = await ProviderVerification.find(query)
-      .populate({
-        path: 'providerId',
-        select: 'businessName name userId',
-        populate: { path: 'userId', select: 'email phone' }
+    const search = getSearch(req.query);
+    if (search) {
+      const userIds = await userIdsByContact(search);
+      const providers = await ServiceProvider.find({
+        $or: [{ businessName: rx(search) }, { name: rx(search) }, { userId: { $in: userIds } }]
       })
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+        .select('_id')
+        .limit(500)
+        .lean();
+      query.providerId = { $in: providers.map((p) => p._id) };
+    }
 
-    // Get services for providers
-    const providerIds = verifications.map(v => v.providerId?._id).filter(Boolean);
+    const [verifications, total] = await Promise.all([
+      ProviderVerification.find(query)
+        .populate({
+          path: 'providerId',
+          select: 'businessName name userId',
+          populate: { path: 'userId', select: 'email phone' }
+        })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      ProviderVerification.countDocuments(query)
+    ]);
+
+    const providerIds = verifications.map((v) => v.providerId?._id).filter(Boolean);
     const providerServices = await ProviderService.find({ providerId: { $in: providerIds } });
+    const serviceByProvider = new Map(providerServices.map((s) => [String(s.providerId), s]));
 
-    const formattedVerifications = verifications.map(v => {
+    const formattedVerifications = verifications.map((v) => {
       const obj = v.toObject();
-      const service = providerServices.find(s => s.providerId.toString() === v.providerId?._id.toString());
+      const service = v.providerId ? serviceByProvider.get(String(v.providerId._id)) : null;
       return {
         ...obj,
+        documents: (obj.documents || []).map((d) => ({ ...d, submittedAt: d.uploadedAt || v.createdAt })),
         service: service?.mainService?.name || 'N/A',
         submittedAt: v.createdAt,
         status: v.overallStatus
       };
     });
 
-    const total = await ProviderVerification.countDocuments(query);
-
-    res.json({
-      success: true,
-      data: formattedVerifications,
-      pagination: { total, page: parseInt(page), pages: Math.ceil(total / limit) }
-    });
+    res.json({ success: true, data: formattedVerifications, pagination: buildPagination(total, page, limit) });
   } catch (error) {
-    console.error('Get verifications error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Get verifications error:', { error: error.message });
+    serverError(res);
   }
+};
+
+/** Apply an overall verification decision to a provider + notify them. */
+const syncProviderAndNotify = async (verification, status, reason) => {
+  const provider = await ServiceProvider.findByIdAndUpdate(verification.providerId, {
+    verificationStatus: status,
+    isVerified: status === 'approved'
+  });
+  if (provider && status !== 'pending') {
+    await createNotification({
+      userId: provider.userId,
+      title: status === 'approved' ? 'Verification Approved' : 'Verification Rejected',
+      message:
+        status === 'approved'
+          ? 'Your documents were approved. You can now accept bookings.'
+          : `Your verification was rejected${reason ? ': ' + reason : ''}. Please upload corrected documents.`,
+      category: 'verification',
+      type: status === 'approved' ? 'success' : 'error',
+      actionUrl: '/service-provider/verification'
+    });
+  }
+  return provider;
 };
 
 const updateVerification = async (req, res) => {
   try {
     const { status, reason } = req.body;
-    
-    const verification = await ProviderVerification.findByIdAndUpdate(
-      req.params.id,
-      { 
-        overallStatus: status,
-        rejectionReason: reason,
-        reviewedBy: req.user.id,
-        reviewedAt: new Date()
-      },
-      { new: true }
-    ).populate('providerId');
 
+    const verification = await ProviderVerification.findById(req.params.id);
     if (!verification) {
       return res.status(404).json({ success: false, message: 'Verification not found' });
     }
 
-    await ServiceProvider.findByIdAndUpdate(verification.providerId._id, {
-      verificationStatus: status,
-      isVerified: status === 'approved'
-    });
+    verification.overallStatus = status;
+    verification.rejectionReason = status === 'rejected' ? reason || undefined : undefined;
+    verification.reviewedBy = req.user.id;
+    verification.reviewedAt = new Date();
+    // Documents still awaiting a decision follow the overall decision (per-document decisions are kept)
+    if (status !== 'pending') {
+      verification.documents.forEach((d) => {
+        if (d.status === 'pending') {
+          d.status = status;
+          d.reviewedAt = new Date();
+          if (status === 'rejected') d.rejectionReason = reason || undefined;
+        }
+      });
+    }
+    verification.updatedAt = new Date();
+    await verification.save();
 
-    res.json({ success: true, data: verification });
+    await syncProviderAndNotify(verification, status, reason);
+
+    res.json({ success: true, data: await verification.populate('providerId') });
   } catch (error) {
-    console.error('Update verification error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    logger.error('Update verification error:', { error: error.message });
+    serverError(res);
   }
 };
 
@@ -464,5 +596,6 @@ module.exports = {
   getAllBookings,
   getRevenueData,
   getVerifications,
-  updateVerification
+  updateVerification,
+  syncProviderAndNotify
 };

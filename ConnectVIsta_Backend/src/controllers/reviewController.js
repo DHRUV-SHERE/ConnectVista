@@ -1,10 +1,14 @@
+const logger = require('../utils/logger');
 const Review = require('../models/Review');
 const Booking = require('../models/Booking');
 const ServiceProvider = require('../models/ServiceProvider');
-const Notification = require('../models/Notification');
 const socketManager = require('../utils/socketManager');
 const ServiceSeeker = require('../models/ServiceSeeker');
 const mongoose = require('mongoose');
+const { parsePagination } = require('../utils/pagination');
+const { buildPagination } = require('../utils/dateRange');
+const { getReviewSummary, recalcProviderRating } = require('../services/ratingService');
+const { createNotification } = require('../services/notificationService');
 
 /**
  * Create a new review
@@ -52,7 +56,7 @@ const createReview = async (req, res) => {
     // Check if review already exists for this booking
     const existingReview = await Review.findOne({ bookingId });
     if (existingReview) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: 'You have already reviewed this service'
       });
@@ -67,35 +71,24 @@ const createReview = async (req, res) => {
       reviewText
     });
 
-    await review.save();
-
-    // Update booking status
-    booking.isReviewed = true;
-    await booking.save();
-
-    // Update provider rating
-    const provider = await ServiceProvider.findById(booking.providerId);
-    if (provider) {
-      const currentAvg = provider.rating.average || 0;
-      const currentCount = provider.rating.count || 0;
-      
-      const newCount = currentCount + 1;
-      const newAvg = (currentAvg * currentCount + rating) / newCount;
-      
-      provider.rating.average = parseFloat(newAvg.toFixed(1));
-      provider.rating.count = newCount;
-      
-      // Update breakdown
-      const starKey = rating.toString();
-      if (!provider.rating.breakdown) {
-        provider.rating.breakdown = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    try {
+      await review.save(); // unique index on bookingId guards against double submission
+    } catch (saveErr) {
+      if (saveErr && saveErr.code === 11000) {
+        return res.status(409).json({ success: false, message: 'You have already reviewed this service' });
       }
-      provider.rating.breakdown[starKey] = (provider.rating.breakdown[starKey] || 0) + 1;
-      
-      await provider.save();
+      throw saveErr;
+    }
 
+    // Update booking status (targeted update: no full-document save / version conflict)
+    await Booking.updateOne({ _id: booking._id }, { $set: { isReviewed: true } });
+
+    // Recompute the provider rating from the reviews themselves (atomic, race free, ignores hidden reviews)
+    await recalcProviderRating(booking.providerId);
+    const provider = await ServiceProvider.findById(booking.providerId).select('userId');
+    if (provider) {
       // Notify provider
-      const notification = new Notification({
+      await createNotification({
         userId: provider.userId,
         title: 'New Review Received',
         message: `You received a ${rating}-star review from ${seeker.name}`,
@@ -108,7 +101,6 @@ const createReview = async (req, res) => {
           seekerName: seeker.name
         }
       });
-      await notification.save();
 
       // Socket event
       socketManager.emitToUser(provider.userId.toString(), 'review:new', {
@@ -128,7 +120,7 @@ const createReview = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Create review error:', error);
+    logger.error('Create review error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to submit review'
@@ -144,34 +136,43 @@ const createReview = async (req, res) => {
 const getProviderReviews = async (req, res) => {
   try {
     const { providerId } = req.params;
-    const { page = 1, limit = 10 } = req.query;
+    if (!mongoose.Types.ObjectId.isValid(providerId)) {
+      return res.status(400).json({ success: false, message: 'Invalid provider ID' });
+    }
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 50 });
 
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const filter = { providerId, isHidden: { $ne: true } };
+    const rating = parseInt(req.query.rating, 10);
+    if (rating >= 1 && rating <= 5) filter.rating = rating;
 
-    const [reviews, total] = await Promise.all([
-      Review.find({ providerId })
+    const [reviews, total, summary] = await Promise.all([
+      Review.find(filter)
         .populate('seekerId', 'name profileImage')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit)),
-      Review.countDocuments({ providerId })
+        .limit(limit)
+        .lean(),
+      Review.countDocuments(filter),
+      getReviewSummary(providerId)
     ]);
 
     res.json({
       success: true,
       data: {
         reviews,
+        summary,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page,
+          limit,
           total,
-          totalPages: Math.ceil(total / parseInt(limit))
+          totalPages: Math.ceil(total / limit),
+          pages: Math.ceil(total / limit)
         }
       }
     });
 
   } catch (error) {
-    console.error('Get provider reviews error:', error);
+    logger.error('Get provider reviews error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch reviews'
@@ -187,7 +188,28 @@ const getProviderReviews = async (req, res) => {
 const getReviewByBooking = async (req, res) => {
   try {
     const { bookingId } = req.params;
-    const review = await Review.findOne({ bookingId });
+    if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+      return res.status(400).json({ success: false, message: 'Invalid booking ID' });
+    }
+
+    // Only the booking's seeker/provider (or an admin) may read its review
+    if (req.user.role !== 'admin') {
+      const [seeker, provider] = await Promise.all([
+        ServiceSeeker.findOne({ userId: req.user.id }).select('_id').lean(),
+        ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean()
+      ]);
+      // An empty $or is invalid in Mongo: a user with neither profile is simply not a participant
+      const ownership = [
+        ...(seeker ? [{ seekerId: seeker._id }] : []),
+        ...(provider ? [{ providerId: provider._id }] : [])
+      ];
+      const participant = ownership.length ? await Booking.exists({ _id: bookingId, $or: ownership }) : null;
+      if (!participant) {
+        return res.status(403).json({ success: false, message: 'Not authorized to view this review' });
+      }
+    }
+
+    const review = await Review.findOne({ bookingId }).lean();
     
     if (!review) {
       return res.status(404).json({
@@ -201,11 +223,61 @@ const getReviewByBooking = async (req, res) => {
       data: review
     });
   } catch (error) {
-    console.error('Get review by booking error:', error);
+    logger.error('Get review by booking error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch review'
     });
+  }
+};
+
+/**
+ * Reviews of the logged-in provider with filters and summary
+ * @route GET /api/reviews/mine
+ * @access Private (provider only)
+ * @query rating=1..5, needsReply=true|false, sort=newest|oldest|rating-high|rating-low, page, limit
+ */
+const getMyReviews = async (req, res) => {
+  try {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean();
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider profile not found' });
+    }
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 100 });
+
+    const filter = { providerId: provider._id, isHidden: { $ne: true } };
+    const rating = parseInt(req.query.rating, 10);
+    if (rating >= 1 && rating <= 5) filter.rating = rating;
+    if (req.query.needsReply === 'true') filter['providerReply.text'] = { $in: [null, ''] };
+    else if (req.query.needsReply === 'false') filter['providerReply.text'] = { $nin: [null, ''] };
+
+    const sorts = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      'rating-high': { rating: -1, createdAt: -1 },
+      'rating-low': { rating: 1, createdAt: -1 }
+    };
+    const sort = sorts[req.query.sort] || sorts.newest;
+
+    const [reviews, total, summary] = await Promise.all([
+      Review.find(filter)
+        .populate('seekerId', 'name profileImage')
+        .populate('bookingId', 'bookingDate bookingTime')
+        .sort(sort)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Review.countDocuments(filter),
+      getReviewSummary(provider._id)
+    ]);
+
+    res.json({
+      success: true,
+      data: { reviews, summary, pagination: buildPagination(total, page, limit) }
+    });
+  } catch (error) {
+    logger.error('Get my reviews error:', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to fetch reviews' });
   }
 };
 
@@ -243,11 +315,33 @@ const replyToReview = async (req, res) => {
       });
     }
 
+    if (review.isHidden) {
+      return res.status(400).json({ success: false, message: 'This review is not available' });
+    }
+
     review.providerReply = {
       text: replyText,
       repliedAt: new Date()
     };
+    review.isReadByProvider = true;
     await review.save();
+
+    try {
+      const seekerDoc = await ServiceSeeker.findById(review.seekerId).select('userId');
+      if (seekerDoc) {
+        await createNotification({
+          userId: seekerDoc.userId,
+          title: 'Provider Replied to Your Review',
+          message: `${provider.businessName || 'The provider'} replied to your review`,
+          category: 'review',
+          type: 'info',
+          actionUrl: '/user/bookings',
+          metadata: { reviewId: review._id }
+        });
+      }
+    } catch (_) {
+      /* notification is best effort */
+    }
 
     res.json({
       success: true,
@@ -255,7 +349,7 @@ const replyToReview = async (req, res) => {
       data: review
     });
   } catch (error) {
-    console.error('Reply to review error:', error);
+    logger.error('Reply to review error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to submit reply'
@@ -271,16 +365,28 @@ const replyToReview = async (req, res) => {
 const setReviewReminder = async (req, res) => {
   try {
     const { bookingId } = req.params;
-    
+    if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+      return res.status(400).json({ success: false, message: 'Invalid booking ID' });
+    }
+
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id }).select('_id').lean();
+    if (!seeker) {
+      return res.status(404).json({ success: false, message: 'Seeker profile not found' });
+    }
+
     // Set reminder for 7 days later
     const reminderDate = new Date();
     reminderDate.setDate(reminderDate.getDate() + 7);
 
-    const booking = await Booking.findByIdAndUpdate(
-      bookingId,
+    // Ownership enforced in the query itself
+    const booking = await Booking.findOneAndUpdate(
+      { _id: bookingId, seekerId: seeker._id },
       { reviewReminderDate: reminderDate },
       { new: true }
     );
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
 
     res.json({
       success: true,
@@ -288,7 +394,7 @@ const setReviewReminder = async (req, res) => {
       data: { reminderDate: booking.reviewReminderDate }
     });
   } catch (error) {
-    console.error('Set review reminder error:', error);
+    logger.error('Set review reminder error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to set reminder'
@@ -299,6 +405,7 @@ const setReviewReminder = async (req, res) => {
 module.exports = {
   createReview,
   getProviderReviews,
+  getMyReviews,
   getReviewByBooking,
   replyToReview,
   setReviewReminder

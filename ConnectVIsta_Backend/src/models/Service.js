@@ -17,11 +17,8 @@ const serviceSchema = new mongoose.Schema({
   category: {
     type: String,
     required: [true, 'Category is required'],
-    enum: [
-      'plumbing', 'electrical', 'carpentry', 'cleaning', 
-      'painting', 'appliance-repair', 'moving', 'gardening',
-      'pest-control', 'renovation', 'other'
-    ]
+    trim: true,
+    maxlength: [100, 'Category cannot exceed 100 characters']
   },
   
   icon: {

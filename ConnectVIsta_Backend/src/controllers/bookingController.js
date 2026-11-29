@@ -1,11 +1,86 @@
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
-const Notification = require('../models/Notification');
 const ServiceSeeker = require('../models/ServiceSeeker');
 const ServiceProvider = require('../models/ServiceProvider');
 const ProviderService = require('../models/ProviderService');
 const ProviderSchedule = require('../models/ProviderSchedule');
+const paymentService = require('../services/paymentService');
+const logger = require('../utils/logger');
+const { parsePagination, escapeRegex } = require('../utils/pagination');
+const { applyDateRange, buildPagination } = require('../utils/dateRange');
+const { record, withHistory } = require('../utils/statusHistory');
+const { createNotification } = require('../services/notificationService');
 const socketManager = require('../utils/socketManager');
+const Payment = require('../models/Payment');
+const { ACTIVE_SLOT_STATUSES, normalizeTime, istDayKey, todayKeyIST, weekdayOfKey, istDayRange } = require('../utils/slots');
+
+// Socket payloads already carry the notification, so skip the extra 'notification:new' emit
+const notify = async (data) => (await createNotification(data, { emit: false })) || {};
+
+const BOOKING_STATUSES = ['pending', 'accepted', 'rejected', 'confirmed', 'in-progress', 'completed', 'cancelled', 'disputed'];
+
+/**
+ * Validate a booking slot against provider working hours and existing bookings.
+ * `slotDate` is the Asia/Kolkata day key (YYYY-MM-DD) and `time` a zero-padded HH:MM.
+ * Returns an error message string, or null when the slot is bookable. The partial unique index on
+ * Booking is the real guard against races; this gives a friendly early answer.
+ * `excludeId` lets a reschedule ignore the booking being moved.
+ */
+const checkSlot = async ({ providerId, slotDate, time, excludeId }) => {
+  const { start, end } = istDayRange(slotDate);
+  const unpadded = time.replace(/^0/, '');
+  const conflictQuery = {
+    providerId,
+    status: { $in: ACTIVE_SLOT_STATUSES },
+    $or: [
+      { slotDate, bookingTime: time },
+      // legacy documents (no slotDate yet): same IST day, time written padded or unpadded
+      { slotDate: { $exists: false }, bookingDate: { $gte: start, $lt: end }, bookingTime: { $in: [time, unpadded] } }
+    ]
+  };
+  if (excludeId) conflictQuery._id = { $ne: excludeId };
+  if (await Booking.findOne(conflictQuery).select('_id').lean()) {
+    return 'This time slot is already booked';
+  }
+
+  const schedule = await ProviderSchedule.findOne({ providerId });
+  if (schedule) {
+    const dayOfWeek = weekdayOfKey(slotDate);
+    const daySchedule = schedule.weeklySchedule[dayOfWeek];
+    if (daySchedule && !daySchedule.isAvailable) return `Provider is not available on ${dayOfWeek}s`;
+    if (daySchedule) {
+      const t = parseInt(time.replace(':', ''));
+      const start = parseInt(daySchedule.startTime.replace(':', ''));
+      const end = parseInt(daySchedule.endTime.replace(':', ''));
+      if (t < start || t >= end) {
+        return `Provider is only available between ${daySchedule.startTime} and ${daySchedule.endTime}`;
+      }
+    }
+  }
+  return null;
+};
+
+const SLOT_TAKEN = 'This time slot is already booked';
+
+/**
+ * A booking that ends (cancelled / rejected) after the customer already paid online must give the
+ * money back: flag every captured payment of the booking so admins see it in
+ * GET /api/admin/payments/refund-required. Never throws (the status change must not fail on this).
+ */
+const flagPaidBookingForRefund = async (booking, reason) => {
+  try {
+    if (booking.paymentStatus !== 'visiting-paid' && booking.paymentStatus !== 'paid') return;
+    const res = await Payment.updateMany(
+      { bookingId: booking._id, type: 'booking', status: 'success', refundStatus: { $ne: 'refunded' } },
+      { $set: { refundRequired: true, refundReason: reason } }
+    );
+    if (res.modifiedCount) {
+      logger.warn('Paid booking ended - refund required', { bookingId: String(booking._id), reason });
+    }
+  } catch (err) {
+    logger.error('Could not flag booking payment for refund', { bookingId: String(booking._id), error: err.message });
+  }
+};
 
 /**
  * Create a new booking request
@@ -83,59 +158,26 @@ const createBooking = async (req, res) => {
       }
     }
 
-    // Validate booking date is in the future
+    // Normalise the slot: IST calendar day + zero-padded HH:MM
     const bookingDateObj = new Date(bookingDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const slotDate = istDayKey(bookingDateObj);
+    const slotTime = normalizeTime(bookingTime);
+    if (!slotDate || !slotTime) {
+      return res.status(400).json({ success: false, message: 'Invalid booking date or time' });
+    }
 
-    if (bookingDateObj < today) {
+    // Validate booking date is not in the past (Indian calendar day)
+    if (slotDate < todayKeyIST()) {
       return res.status(400).json({
         success: false,
         message: 'Booking date must be in the future'
       });
     }
 
-    // Check for duplicate booking (same provider, date, time)
-    const existingBooking = await Booking.findOne({
-      providerId,
-      bookingDate: bookingDateObj,
-      bookingTime,
-      status: { $nin: ['rejected', 'cancelled'] }
-    });
-
-    if (existingBooking) {
-      return res.status(400).json({
-        success: false,
-        message: 'This time slot is already booked'
-      });
-    }
-
-    // Validate against provider's schedule
-    const schedule = await ProviderSchedule.findOne({ providerId });
-    if (schedule) {
-      const dayOfWeek = bookingDateObj.toLocaleDateString('en-US', { weekday: 'long' }).toLowerCase();
-      const daySchedule = schedule.weeklySchedule[dayOfWeek];
-
-      if (daySchedule && !daySchedule.isAvailable) {
-        return res.status(400).json({
-          success: false,
-          message: `Provider is not available on ${dayOfWeek}s`
-        });
-      }
-
-      // Check if booking time is within working hours
-      if (daySchedule) {
-        const bookingTimeNum = parseInt(bookingTime.replace(':', ''));
-        const startTimeNum = parseInt(daySchedule.startTime.replace(':', ''));
-        const endTimeNum = parseInt(daySchedule.endTime.replace(':', ''));
-
-        if (bookingTimeNum < startTimeNum || bookingTimeNum >= endTimeNum) {
-          return res.status(400).json({
-            success: false,
-            message: `Provider is only available between ${daySchedule.startTime} and ${daySchedule.endTime}`
-          });
-        }
-      }
+    // Duplicate-slot and provider-schedule validation
+    const slotError = await checkSlot({ providerId, slotDate, time: slotTime });
+    if (slotError) {
+      return res.status(400).json({ success: false, message: slotError });
     }
 
     // Calculate pricing
@@ -165,7 +207,8 @@ const createBooking = async (req, res) => {
       providerId,
       serviceId: serviceId || new mongoose.Types.ObjectId(), // Use provided serviceId or generate new one
       bookingDate: bookingDateObj,
-      bookingTime,
+      slotDate,
+      bookingTime: slotTime,
       priority: priority || 'normal',
       serviceAddress: finalAddress,
       additionalNote,
@@ -177,11 +220,19 @@ const createBooking = async (req, res) => {
       status: 'pending',
       paymentStatus: 'pending'
     });
+    record(booking, 'pending', 'seeker', 'Booking requested');
 
-    await booking.save();
+    try {
+      await booking.save();
+    } catch (saveErr) {
+      if (saveErr && saveErr.code === 11000) {
+        return res.status(409).json({ success: false, message: SLOT_TAKEN });
+      }
+      throw saveErr;
+    }
 
     // Create notification for provider
-    const notification = new Notification({
+    const notification = await notify({
       userId: provider.userId,
       bookingId: booking._id,
       title: 'New Booking Request',
@@ -193,12 +244,10 @@ const createBooking = async (req, res) => {
         bookingId: booking._id,
         seekerName: seeker.name,
         bookingDate: bookingDate,
-        bookingTime: bookingTime,
+        bookingTime: slotTime,
         priority: priority
       }
     });
-
-    await notification.save();
 
     // Emit socket event to provider
     socketManager.emitToUser(provider.userId.toString(), 'booking:new', {
@@ -206,7 +255,7 @@ const createBooking = async (req, res) => {
         id: booking._id,
         seekerName: seeker.name,
         date: bookingDate,
-        time: bookingTime,
+        time: slotTime,
         priority: priority,
         totalPrice: totalPrice
       },
@@ -239,17 +288,46 @@ const createBooking = async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Booking request created successfully',
-      data: populatedBooking
+      data: withHistory(populatedBooking)
     });
 
   } catch (error) {
-    console.error('Create booking error:', error);
+    logger.error('Create booking error:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to create booking',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      message: 'Failed to create booking'
     });
   }
+};
+
+/**
+ * Shared list filters for seeker/provider booking lists.
+ *   status   - one status, comma separated list, or 'all'
+ *   from/to  - date range on bookingDate (set dateField=createdAt to filter on creation time)
+ *   search   - booking id (24 hex) or counterpart name (case-insensitive)
+ */
+const buildListFilter = async (base, query, counterpart) => {
+  const filter = { ...base };
+
+  if (query.status && query.status !== 'all') {
+    const statuses = String(query.status).split(',').map((x) => x.trim()).filter((x) => BOOKING_STATUSES.includes(x));
+    if (statuses.length === 1) filter.status = statuses[0];
+    else if (statuses.length > 1) filter.status = { $in: statuses };
+  }
+
+  applyDateRange(filter, query, query.dateField === 'createdAt' ? 'createdAt' : 'bookingDate');
+
+  const search = typeof query.search === 'string' ? query.search.trim() : '';
+  if (search) {
+    const regex = { $regex: escapeRegex(search), $options: 'i' };
+    const ors = [];
+    if (/^[a-f\d]{24}$/i.test(search)) ors.push({ _id: search });
+    const ids = await counterpart.model.find({ $or: counterpart.fields.map((f) => ({ [f]: regex })) }).select('_id').limit(200).lean();
+    if (ids.length) ors.push({ [counterpart.key]: { $in: ids.map((d) => d._id) } });
+    // no match at all -> force an empty result instead of ignoring the search
+    filter.$or = ors.length ? ors : [{ _id: null }];
+  }
+  return filter;
 };
 
 /**
@@ -259,7 +337,7 @@ const createBooking = async (req, res) => {
  */
 const getSeekerBookings = async (req, res) => {
   try {
-    const { status, page = 1, limit = 10 } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 100 });
 
     const seeker = await ServiceSeeker.findOne({ userId: req.user.id });
     if (!seeker) {
@@ -269,37 +347,32 @@ const getSeekerBookings = async (req, res) => {
       });
     }
 
-    const query = { seekerId: seeker._id };
-    if (status && status !== 'all') {
-      query.status = status;
-    }
-
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const query = await buildListFilter({ seekerId: seeker._id }, req.query, {
+      model: ServiceProvider,
+      fields: ['businessName', 'name'],
+      key: 'providerId'
+    });
 
     const [bookings, total] = await Promise.all([
       Booking.find(query)
         .populate('providerId', 'name businessName businessAddress rating')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit)),
+        .limit(limit)
+        .lean(),
       Booking.countDocuments(query)
     ]);
 
     res.json({
       success: true,
       data: {
-        bookings,
-        pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
-          total,
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
+        bookings: bookings.map(withHistory),
+        pagination: buildPagination(total, page, limit)
       }
     });
 
   } catch (error) {
-    console.error('Get seeker bookings error:', error);
+    logger.error('Get seeker bookings error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to fetch bookings'
@@ -314,7 +387,7 @@ const getSeekerBookings = async (req, res) => {
  */
 const getProviderBookings = async (req, res) => {
   try {
-    const { status, page = 1, limit = 10 } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 100 });
 
     const provider = await ServiceProvider.findOne({ userId: req.user.id });
     if (!provider) {
@@ -324,12 +397,11 @@ const getProviderBookings = async (req, res) => {
       });
     }
 
-    const query = { providerId: provider._id };
-    if (status && status !== 'all') {
-      query.status = status;
-    }
-
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const query = await buildListFilter({ providerId: provider._id }, req.query, {
+      model: ServiceSeeker,
+      fields: ['name'],
+      key: 'seekerId'
+    });
 
     const [bookings, total] = await Promise.all([
       Booking.find(query)
@@ -343,7 +415,8 @@ const getProviderBookings = async (req, res) => {
         })
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit)),
+        .limit(limit)
+        .lean(),
       Booking.countDocuments(query)
     ]);
 
@@ -386,19 +459,14 @@ const getProviderBookings = async (req, res) => {
     res.json({
       success: true,
       data: {
-        bookings,
+        bookings: bookings.map(withHistory),
         stats: statsMap,
-        pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
-          total,
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
+        pagination: buildPagination(total, page, limit)
       }
     });
 
   } catch (error) {
-    console.error('Get provider bookings error:', error);
+    logger.error('Get provider bookings error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to fetch bookings'
@@ -444,8 +512,9 @@ const getBookingById = async (req, res) => {
     const seeker = await ServiceSeeker.findOne({ userId: req.user.id });
     const provider = await ServiceProvider.findOne({ userId: req.user.id });
 
-    const isSeekerOwner = seeker && booking.seekerId._id.toString() === seeker._id.toString();
-    const isProviderOwner = provider && booking.providerId._id.toString() === provider._id.toString();
+    // Populated refs can be null when the referenced profile was deleted
+    const isSeekerOwner = !!(seeker && booking.seekerId && booking.seekerId._id.toString() === seeker._id.toString());
+    const isProviderOwner = !!(provider && booking.providerId && booking.providerId._id.toString() === provider._id.toString());
 
     if (!isSeekerOwner && !isProviderOwner) {
       return res.status(403).json({
@@ -456,11 +525,11 @@ const getBookingById = async (req, res) => {
 
     res.json({
       success: true,
-      data: booking
+      data: withHistory(booking)
     });
 
   } catch (error) {
-    console.error('Get booking by ID error:', error);
+    logger.error('Get booking by ID error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to fetch booking'
@@ -521,6 +590,7 @@ const acceptBooking = async (req, res) => {
 
     // Update booking status
     booking.status = 'accepted';
+    record(booking, 'accepted', 'provider');
     booking.updatedAt = new Date();
     await booking.save();
 
@@ -528,7 +598,7 @@ const acceptBooking = async (req, res) => {
     const seekerDoc = await ServiceSeeker.findById(booking.seekerId._id);
 
     // Create notification for seeker
-    const notification = new Notification({
+    const notification = await notify({
       userId: seekerDoc.userId,
       bookingId: booking._id,
       title: 'Booking Accepted',
@@ -542,8 +612,6 @@ const acceptBooking = async (req, res) => {
         status: 'accepted'
       }
     });
-
-    await notification.save();
 
     // Emit socket event to seeker
     socketManager.emitToUser(seekerDoc.userId.toString(), 'booking:accepted', {
@@ -583,11 +651,11 @@ const acceptBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking accepted successfully',
-      data: populatedBooking
+      data: withHistory(populatedBooking)
     });
 
   } catch (error) {
-    console.error('Accept booking error:', error);
+    logger.error('Accept booking error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to accept booking'
@@ -642,14 +710,16 @@ const rejectBooking = async (req, res) => {
     // Update booking status
     booking.status = 'rejected';
     booking.rejectionReason = reason || 'Provider declined the booking';
+    record(booking, 'rejected', 'provider', booking.rejectionReason);
     booking.updatedAt = new Date();
     await booking.save();
+    await flagPaidBookingForRefund(booking, 'Booking rejected by provider after online payment');
 
     // Get seeker's user ID for notification
     const seekerDoc = await ServiceSeeker.findById(booking.seekerId._id);
 
     // Create notification for seeker
-    const notification = new Notification({
+    const notification = await notify({
       userId: seekerDoc.userId,
       bookingId: booking._id,
       title: 'Booking Rejected',
@@ -664,8 +734,6 @@ const rejectBooking = async (req, res) => {
         reason: reason
       }
     });
-
-    await notification.save();
 
     // Emit socket event to seeker
     socketManager.emitToUser(seekerDoc.userId.toString(), 'booking:rejected', {
@@ -704,11 +772,11 @@ const rejectBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking rejected',
-      data: populatedBooking
+      data: withHistory(populatedBooking)
     });
 
   } catch (error) {
-    console.error('Reject booking error:', error);
+    logger.error('Reject booking error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to reject booking'
@@ -774,11 +842,13 @@ const cancelBooking = async (req, res) => {
     booking.status = 'cancelled';
     booking.cancellationReason = reason || 'Booking cancelled';
     booking.cancelledBy = cancelledBy;
+    record(booking, 'cancelled', cancelledBy, booking.cancellationReason);
     booking.updatedAt = new Date();
     await booking.save();
+    await flagPaidBookingForRefund(booking, `Booking cancelled by ${cancelledBy} after online payment`);
 
     // Create notification
-    const notification = new Notification({
+    const notification = await notify({
       userId: notifyUserId,
       bookingId: booking._id,
       title: 'Booking Cancelled',
@@ -792,8 +862,6 @@ const cancelBooking = async (req, res) => {
         reason: reason
       }
     });
-
-    await notification.save();
 
     // Emit socket event
     socketManager.emitToUser(notifyUserId.toString(), 'booking:cancelled', {
@@ -832,11 +900,11 @@ const cancelBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking cancelled successfully',
-      data: populatedBooking
+      data: withHistory(populatedBooking)
     });
 
   } catch (error) {
-    console.error('Cancel booking error:', error);
+    logger.error('Cancel booking error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to cancel booking'
@@ -891,6 +959,7 @@ const completeBooking = async (req, res) => {
     booking.status = 'completed';
     booking.completedAt = new Date();
     booking.providerNotes = providerNotes;
+    record(booking, 'completed', 'provider', providerNotes);
     booking.updatedAt = new Date();
     await booking.save();
 
@@ -898,7 +967,7 @@ const completeBooking = async (req, res) => {
     const seekerDoc = await ServiceSeeker.findById(booking.seekerId);
 
     // Create notification for seeker
-    const notification = new Notification({
+    const notification = await notify({
       userId: seekerDoc.userId,
       bookingId: booking._id,
       title: 'Service Completed',
@@ -912,8 +981,6 @@ const completeBooking = async (req, res) => {
         status: 'completed'
       }
     });
-
-    await notification.save();
 
     // Emit socket event to seeker
     socketManager.emitToUser(seekerDoc.userId.toString(), 'booking:completed', {
@@ -932,15 +999,430 @@ const completeBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking marked as completed',
-      data: booking
+      data: withHistory(booking)
     });
 
   } catch (error) {
-    console.error('Complete booking error:', error);
+    logger.error('Complete booking error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to complete booking'
     });
+  }
+};
+
+const populateForResponse = (q) =>
+  q
+    .populate({ path: 'providerId', select: 'name businessName userId', populate: { path: 'userId', select: 'email' } })
+    .populate({ path: 'seekerId', select: 'name userId', populate: { path: 'userId', select: 'email' } });
+
+const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+
+/**
+ * Propose a new date/time for a booking.
+ *  - pending booking  : the provider has not committed yet, so the new slot is applied immediately
+ *                       (after slot validation) and the provider is notified.
+ *  - accepted booking : a rescheduleRequest {status:'pending'} is stored; the provider must accept
+ *                       or reject via PATCH /:id/reschedule/respond. Re-proposing replaces a pending request.
+ * @route PATCH /api/bookings/:id/reschedule
+ * @access Private (seeker owner only)
+ */
+const rescheduleBooking = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { bookingDate, bookingTime, reason } = req.body;
+
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id }).select('_id name');
+    if (!seeker) {
+      return res.status(404).json({ success: false, message: 'Seeker profile not found' });
+    }
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    if (booking.seekerId.toString() !== seeker._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized to reschedule this booking' });
+    }
+    if (!['pending', 'accepted'].includes(booking.status)) {
+      return res.status(400).json({ success: false, message: `Cannot reschedule a booking with status '${booking.status}'` });
+    }
+
+    const newDate = new Date(bookingDate);
+    const newSlotDate = istDayKey(newDate);
+    const newTime = normalizeTime(bookingTime);
+    if (!newSlotDate || !newTime) {
+      return res.status(400).json({ success: false, message: 'Invalid booking date or time' });
+    }
+    if (newSlotDate < todayKeyIST()) {
+      return res.status(400).json({ success: false, message: 'New booking date must be in the future' });
+    }
+    const currentSlotDate = booking.slotDate || istDayKey(booking.bookingDate);
+    if (newSlotDate === currentSlotDate && newTime === normalizeTime(booking.bookingTime)) {
+      return res.status(400).json({ success: false, message: 'New slot is the same as the current one' });
+    }
+
+    const slotError = await checkSlot({ providerId: booking.providerId, slotDate: newSlotDate, time: newTime, excludeId: booking._id });
+    if (slotError) {
+      return res.status(400).json({ success: false, message: slotError });
+    }
+
+    const provider = await ServiceProvider.findById(booking.providerId).select('userId businessName');
+    const applyNow = booking.status === 'pending';
+    const previousDate = booking.bookingDate;
+    const previousTime = booking.bookingTime;
+
+    const requestDoc = {
+      proposedDate: newDate,
+      proposedTime: newTime,
+      previousDate,
+      previousTime,
+      reason: reason || undefined,
+      requestedAt: new Date()
+    };
+
+    if (applyNow) {
+      booking.bookingDate = newDate;
+      booking.slotDate = newSlotDate;
+      booking.bookingTime = newTime;
+      booking.rescheduleRequest = {
+        ...requestDoc,
+        status: 'accepted',
+        respondedAt: new Date(),
+        responseNote: 'Applied automatically (booking was still pending)'
+      };
+      record(booking, booking.status, 'seeker', `Rescheduled to ${newSlotDate} ${newTime}`);
+    } else {
+      booking.rescheduleRequest = { ...requestDoc, status: 'pending' };
+      record(booking, booking.status, 'seeker', `Reschedule requested: ${newSlotDate} ${newTime}`);
+    }
+    booking.updatedAt = new Date();
+    try {
+      await booking.save();
+    } catch (saveErr) {
+      if (saveErr && saveErr.code === 11000) {
+        return res.status(409).json({ success: false, message: SLOT_TAKEN });
+      }
+      throw saveErr;
+    }
+
+    if (provider) {
+      const notification = await notify({
+        userId: provider.userId,
+        bookingId: booking._id,
+        title: applyNow ? 'Booking Rescheduled' : 'Reschedule Requested',
+        message: applyNow
+          ? `${seeker.name || 'The customer'} moved a pending booking to ${newDate.toLocaleDateString()} at ${newTime}`
+          : `${seeker.name || 'The customer'} asked to move an accepted booking to ${newDate.toLocaleDateString()} at ${newTime}`,
+        category: 'booking',
+        type: 'info',
+        actionUrl: '/service-provider/bookings',
+        metadata: { bookingId: booking._id, proposedDate: newDate, proposedTime: newTime, reason }
+      });
+      socketManager.emitToUser(provider.userId.toString(), 'booking:rescheduled', {
+        booking: { id: booking._id, status: booking.status, date: newDate, time: newTime, previousDate, previousTime },
+        rescheduleStatus: booking.rescheduleRequest.status,
+        notification: { id: notification._id, title: notification.title, message: notification.message }
+      });
+    }
+
+    const populated = await populateForResponse(Booking.findById(booking._id));
+    res.json({
+      success: true,
+      message: applyNow ? 'Booking rescheduled' : 'Reschedule request sent to the provider',
+      data: withHistory(populated),
+      rescheduleApplied: applyNow
+    });
+  } catch (error) {
+    logger.error('Reschedule booking error:', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to reschedule booking' });
+  }
+};
+
+/**
+ * Provider accepts or rejects a pending reschedule request.
+ * @route PATCH /api/bookings/:id/reschedule/respond
+ * @access Private (provider owner only)
+ */
+const respondToReschedule = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { action, note } = req.body;
+
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id businessName');
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider profile not found' });
+    }
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    if (booking.providerId.toString() !== provider._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized to update this booking' });
+    }
+    const request = booking.rescheduleRequest;
+    if (!request || request.status !== 'pending') {
+      return res.status(400).json({ success: false, message: 'No pending reschedule request for this booking' });
+    }
+    if (!['pending', 'accepted'].includes(booking.status)) {
+      return res.status(400).json({ success: false, message: `Cannot reschedule a booking with status '${booking.status}'` });
+    }
+
+    if (action === 'accept') {
+      // Re-validate: the slot may have been taken since the request was made
+      const proposedSlotDate = istDayKey(request.proposedDate);
+      const proposedTime = normalizeTime(request.proposedTime);
+      const slotError = await checkSlot({
+        providerId: booking.providerId,
+        slotDate: proposedSlotDate,
+        time: proposedTime,
+        excludeId: booking._id
+      });
+      if (slotError) {
+        return res.status(409).json({ success: false, message: slotError });
+      }
+      booking.bookingDate = request.proposedDate;
+      booking.slotDate = proposedSlotDate;
+      booking.bookingTime = proposedTime;
+      request.status = 'accepted';
+    } else {
+      request.status = 'rejected';
+    }
+    request.respondedAt = new Date();
+    request.responseNote = note || undefined;
+    booking.markModified('rescheduleRequest');
+    record(
+      booking,
+      booking.status,
+      'provider',
+      action === 'accept'
+        ? `Reschedule accepted: ${dayKey(booking.bookingDate)} ${booking.bookingTime}`
+        : `Reschedule rejected${note ? ': ' + note : ''}`
+    );
+    booking.updatedAt = new Date();
+    try {
+      await booking.save();
+    } catch (saveErr) {
+      if (saveErr && saveErr.code === 11000) {
+        return res.status(409).json({ success: false, message: SLOT_TAKEN });
+      }
+      throw saveErr;
+    }
+
+    const seekerDoc = await ServiceSeeker.findById(booking.seekerId).select('userId');
+    if (seekerDoc) {
+      const accepted = action === 'accept';
+      const notification = await notify({
+        userId: seekerDoc.userId,
+        bookingId: booking._id,
+        title: accepted ? 'Reschedule Accepted' : 'Reschedule Declined',
+        message: accepted
+          ? `${provider.businessName} accepted your new time: ${new Date(booking.bookingDate).toLocaleDateString()} at ${booking.bookingTime}`
+          : `${provider.businessName} could not accept the new time${note ? ': ' + note : ''}. Your original booking is unchanged.`,
+        category: 'booking',
+        type: accepted ? 'success' : 'warning',
+        actionUrl: '/user/bookings',
+        metadata: { bookingId: booking._id, action }
+      });
+      socketManager.emitToUser(seekerDoc.userId.toString(), accepted ? 'booking:reschedule-accepted' : 'booking:reschedule-rejected', {
+        booking: { id: booking._id, status: booking.status, date: booking.bookingDate, time: booking.bookingTime },
+        notification: { id: notification._id, title: notification.title, message: notification.message }
+      });
+    }
+
+    const populated = await populateForResponse(Booking.findById(booking._id));
+    res.json({
+      success: true,
+      message: action === 'accept' ? 'Reschedule accepted' : 'Reschedule rejected',
+      data: withHistory(populated)
+    });
+  } catch (error) {
+    logger.error('Respond to reschedule error:', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to respond to reschedule request' });
+  }
+};
+
+/**
+ * Start work on an accepted booking (accepted/confirmed -> in-progress)
+ * @route PATCH /api/bookings/:id/start
+ * @access Private (provider owner only)
+ */
+const startBooking = async (req, res) => {
+  try {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id businessName');
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider profile not found' });
+    }
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    if (booking.providerId.toString() !== provider._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized to update this booking' });
+    }
+    if (!['accepted', 'confirmed'].includes(booking.status)) {
+      return res.status(400).json({ success: false, message: `Cannot start booking with status '${booking.status}'` });
+    }
+    // Work starts at the current slot: an unanswered reschedule proposal can no longer be honoured
+    if (booking.rescheduleRequest && booking.rescheduleRequest.status === 'pending') {
+      booking.rescheduleRequest.status = 'rejected';
+      booking.rescheduleRequest.respondedAt = new Date();
+      booking.rescheduleRequest.responseNote = 'Closed automatically: work started on the original slot';
+      booking.markModified('rescheduleRequest');
+    }
+    booking.status = 'in-progress';
+    record(booking, 'in-progress', 'provider');
+    booking.updatedAt = new Date();
+    await booking.save();
+
+    const seekerDoc = await ServiceSeeker.findById(booking.seekerId).select('userId');
+    if (seekerDoc) {
+      const notification = await notify({
+        userId: seekerDoc.userId,
+        bookingId: booking._id,
+        title: 'Service Started',
+        message: `${provider.businessName} has started working on your booking`,
+        category: 'booking',
+        type: 'info',
+        actionUrl: '/user/bookings',
+        metadata: { bookingId: booking._id, status: 'in-progress' }
+      });
+      socketManager.emitToUser(seekerDoc.userId.toString(), 'booking:started', {
+        booking: { id: booking._id, status: 'in-progress', providerName: provider.businessName },
+        notification: { id: notification._id, title: notification.title, message: notification.message }
+      });
+    }
+
+    res.json({ success: true, message: 'Booking marked as in progress', data: withHistory(booking) });
+  } catch (error) {
+    logger.error('Start booking error:', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to start booking' });
+  }
+};
+
+/**
+ * Create Razorpay order for booking visiting charge
+ * @route POST /api/bookings/:id/create-payment-order
+ * @access Private (seeker only)
+ */
+const createBookingPaymentOrder = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id }).select('_id');
+    if (!seeker || booking.seekerId.toString() !== seeker._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized' });
+    }
+
+    if (booking.paymentStatus !== 'pending') {
+      return res.status(400).json({ success: false, message: 'Payment already processed for this booking' });
+    }
+    if (['cancelled', 'rejected', 'completed'].includes(booking.status)) {
+      return res.status(400).json({ success: false, message: `Cannot pay for a ${booking.status} booking` });
+    }
+
+    // Reuse a recent open order for the same amount (double clicks / page reloads), like invoices
+    const recent = await Payment.findOne({
+      userId: req.user.id,
+      type: 'booking',
+      bookingId: booking._id,
+      status: 'pending',
+      amount: booking.totalPrice,
+      razorpayOrderId: { $exists: true },
+      createdAt: { $gte: new Date(Date.now() - 30 * 60 * 1000) }
+    }).sort({ createdAt: -1 });
+    if (recent) {
+      return res.json({
+        success: true,
+        data: {
+          orderId: recent.razorpayOrderId,
+          amount: booking.totalPrice,
+          currency: 'INR',
+          keyId: process.env.RAZORPAY_KEY_ID,
+          bookingId: id
+        }
+      });
+    }
+
+    const order = await paymentService.createOrder({
+      userId: req.user.id,
+      type: 'booking',
+      amount: booking.totalPrice,
+      receipt: `bk_${id.slice(-12)}_${Date.now().toString(36)}`,
+      notes: { bookingId: id, seekerId: seeker._id.toString() },
+      bookingId: booking._id
+    });
+
+    res.json({
+      success: true,
+      data: {
+        orderId: order.id,
+        amount: booking.totalPrice,
+        currency: 'INR',
+        keyId: process.env.RAZORPAY_KEY_ID,
+        bookingId: id
+      }
+    });
+  } catch (error) {
+    logger.error('Create booking payment order error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not create payment order' });
+  }
+};
+
+/**
+ * Verify Razorpay payment and update booking payment status.
+ * Idempotent: repeating the call with the same payment returns the same success response.
+ * @route POST /api/bookings/:id/verify-payment
+ * @access Private (seeker only)
+ */
+const verifyBookingPayment = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
+
+    const booking = await Booking.findById(id).select('seekerId paymentStatus');
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    const seeker = await ServiceSeeker.findOne({ userId: req.user.id }).select('_id');
+    if (!seeker || booking.seekerId.toString() !== seeker._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized' });
+    }
+
+    const outcome = await paymentService.verifyAndFulfil({
+      userId: req.user.id,
+      type: 'booking',
+      bookingId: booking._id,
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature
+    });
+    if (outcome.error) {
+      return res.status(outcome.error.status).json({ success: false, message: outcome.error.message });
+    }
+
+    if (outcome.payment && outcome.payment.refundRequired) {
+      return res.status(409).json({
+        success: false,
+        message: 'This booking can no longer accept payment. Your payment has been flagged and will be refunded.',
+        data: { bookingId: id, refundRequired: true, razorpayPaymentId: outcome.payment.razorpayPaymentId }
+      });
+    }
+
+    res.json({
+      success: true,
+      message: outcome.alreadyProcessed ? 'Payment already verified' : 'Payment verified successfully',
+      data: { bookingId: id, paymentStatus: 'visiting-paid', razorpayPaymentId: outcome.payment.razorpayPaymentId }
+    });
+  } catch (error) {
+    logger.error('Verify booking payment error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Payment verification failed' });
   }
 };
 
@@ -952,5 +1434,10 @@ module.exports = {
   acceptBooking,
   rejectBooking,
   cancelBooking,
-  completeBooking
+  completeBooking,
+  rescheduleBooking,
+  respondToReschedule,
+  startBooking,
+  createBookingPaymentOrder,
+  verifyBookingPayment
 };

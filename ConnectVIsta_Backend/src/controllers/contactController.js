@@ -1,3 +1,6 @@
+const { escapeRegex, parsePagination } = require('../utils/pagination');
+const { applyDateRange, buildPagination } = require('../utils/dateRange');
+const { notifyAdmins } = require('../services/notificationService');
 const ContactSubmission = require('../models/ContactSubmission');
 const catchAsync = require('../utils/catchAsync');
 
@@ -23,6 +26,15 @@ exports.submitContact = catchAsync(async (req, res) => {
     message
   });
 
+  // Surface the new message in the admin notification feed (best effort, never blocks the response)
+  notifyAdmins({
+    title: 'New Contact Message',
+    message: `${name}: ${String(subject).slice(0, 100)}`,
+    type: 'info',
+    actionUrl: '/admin/contacts',
+    metadata: { kind: 'contact', contactId: contact._id }
+  });
+
   res.status(201).json({
     success: true,
     message: 'Contact submission received. We will get back to you soon!',
@@ -34,20 +46,21 @@ exports.submitContact = catchAsync(async (req, res) => {
  * Get all contact submissions (Admin only)
  */
 exports.getAllContacts = catchAsync(async (req, res) => {
-  const { page = 1, limit = 10, status, search } = req.query;
-  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const { status, search } = req.query;
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 100 });
 
   // Build filter
   const filter = {};
   if (status) {
     filter.status = status;
   }
+  applyDateRange(filter, req.query, 'createdAt');
   if (search) {
     filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
-      { subject: { $regex: search, $options: 'i' } },
-      { message: { $regex: search, $options: 'i' } }
+      { name: { $regex: escapeRegex(search), $options: 'i' } },
+      { email: { $regex: escapeRegex(search), $options: 'i' } },
+      { subject: { $regex: escapeRegex(search), $options: 'i' } },
+      { message: { $regex: escapeRegex(search), $options: 'i' } }
     ];
   }
 
@@ -55,17 +68,12 @@ exports.getAllContacts = catchAsync(async (req, res) => {
   const contacts = await ContactSubmission.find(filter)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(parseInt(limit));
+    .limit(limit);
 
   res.status(200).json({
     success: true,
     data: contacts,
-    pagination: {
-      total,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      pages: Math.ceil(total / parseInt(limit))
-    }
+    pagination: buildPagination(total, page, limit)
   });
 });
 

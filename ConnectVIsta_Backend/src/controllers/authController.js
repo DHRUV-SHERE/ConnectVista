@@ -1,69 +1,99 @@
+const logger = require('../utils/logger');
 const User = require('../models/User');
 const ServiceSeeker = require('../models/ServiceSeeker');
 const ServiceProvider = require('../models/ServiceProvider');
 const Service = require('../models/Service');
 const Token = require('../models/Token');
-const { generateTokens, verifyRefreshToken } = require('../utils/jwtUtils');
+const { generateTokens, verifyRefreshToken, hashToken } = require('../utils/jwtUtils');
+const emailService = require('../services/emailService');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const geocodingService = require('../services/geocodingService');
+const { revokeUserSessions } = require('../services/sessionService');
+
+const BCRYPT_ROUNDS = 12;
+const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const REFRESH_GRACE_MS = 10 * 1000; // reuse of a just-rotated refresh token is tolerated this long
+const hashPassword = (plain) => bcrypt.hash(plain, BCRYPT_ROUNDS);
+// Pre-computed hash used to equalise timing when the account does not exist
+const DUMMY_HASH = bcrypt.hashSync('timing-equaliser', BCRYPT_ROUNDS);
+
+// Cross-site cookie (Vercel frontend -> Render API) needs SameSite=None; Secure in production
+const refreshCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  maxAge: REFRESH_TTL_MS,
+  path: '/api/auth'
+});
+
+const issueRefreshToken = async (req, user) => {
+  const { accessToken, refreshToken } = generateTokens(user);
+  await Token.create({
+    userId: user._id,
+    refreshToken: hashToken(refreshToken),
+    userAgent: (req.headers['user-agent'] || 'unknown').slice(0, 255),
+    ipAddress: req.ip || 'unknown',
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS)
+  });
+  return { accessToken, refreshToken };
+};
 
 const forgotPassword = async (req, res) => {
+  const generic = {
+    success: true,
+    message: 'If an account exists for that email, a reset link has been sent.'
+  };
   try {
-    const { email } = req.body;
+    const email = String(req.body.email || '').toLowerCase().trim();
 
     const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'No user found with that email address'
-      });
+    if (!user || user.isActive === false) {
+      // Same response either way: no account enumeration
+      return res.json(generic);
     }
 
-    // Generate reset token
+    // Generate reset token (only the hash is stored)
     const resetToken = crypto.randomBytes(32).toString('hex');
-    const resetPasswordToken = crypto
-      .createHash('sha256')
-      .update(resetToken)
-      .digest('hex');
-
-    // Token expires in 1 hour
-    const resetPasswordExpires = Date.now() + 3600000;
-
-    user.resetPasswordToken = resetPasswordToken;
-    user.resetPasswordExpires = resetPasswordExpires;
+    user.resetPasswordToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+    user.resetPasswordExpires = Date.now() + 3600000; // 1 hour
     await user.save();
 
-    // Get user name for email
     let userName = 'User';
     if (user.role === 'provider') {
-      const provider = await ServiceProvider.findOne({ userId: user._id });
+      const provider = await ServiceProvider.findOne({ userId: user._id }).select('name').lean();
       if (provider) userName = provider.name;
     } else if (user.role === 'seeker') {
-      const seeker = await ServiceSeeker.findOne({ userId: user._id });
+      const seeker = await ServiceSeeker.findOne({ userId: user._id }).select('name').lean();
       if (seeker) userName = seeker.name;
     }
 
-    // Return the raw token and user info to frontend so it can send the email via EmailJS
-    // In a production app with a dedicated mail server, the backend would send the email.
-    // Since we're using EmailJS (client-side library), we'll let the frontend handle it
-    // BUT we'll provide the necessary data securely.
-    res.json({
-      success: true,
-      message: 'Reset token generated',
-      data: {
-        userName,
-        resetToken, // THIS IS THE UNHASHED TOKEN to be sent in the link
-        email: user.email
+    // Preferred: email the link from the server so the token never reaches the browser
+    if (emailService.isConfigured()) {
+      try {
+        await emailService.sendPasswordResetEmail({ to: user.email, name: userName, token: resetToken });
+      } catch (mailErr) {
+        logger.error('Reset email failed', { error: mailErr.message });
       }
-    });
+      return res.json({ ...generic, data: { emailSent: true } });
+    }
 
+    // Legacy fallback (client-side EmailJS). Returning the token to the caller lets ANYONE reset
+    // ANY account, so it is only enabled when EXPOSE_RESET_TOKEN=true is set explicitly
+    // (never inferred from NODE_ENV).
+    if (process.env.EXPOSE_RESET_TOKEN === 'true') {
+      return res.json({
+        success: true,
+        message: 'Reset token generated',
+        data: { userName, resetToken, email: user.email }
+      });
+    }
+
+    logger.warn('Password reset requested but no SMTP configured and EXPOSE_RESET_TOKEN is not enabled');
+    return res.json(generic);
   } catch (error) {
-    console.error('Forgot password error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error processing forgot password'
-    });
+    logger.error('Forgot password error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error processing forgot password' });
   }
 };
 
@@ -80,7 +110,7 @@ const resetPassword = async (req, res) => {
     const user = await User.findOne({
       resetPasswordToken,
       resetPasswordExpires: { $gt: Date.now() }
-    });
+    }).select('+password');
 
     if (!user) {
       return res.status(400).json({
@@ -90,13 +120,14 @@ const resetPassword = async (req, res) => {
     }
 
     // Hash new password
-    const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(password, salt);
+    user.password = await hashPassword(password);
     
-    // Clear reset token fields
-    user.resetPasswordToken = undefined;
-    user.resetPasswordExpires = undefined;
     await user.save();
+    // Single-use token: clear it explicitly (the fields are select:false, so do not rely on doc change tracking)
+    await User.updateOne({ _id: user._id }, { $unset: { resetPasswordToken: 1, resetPasswordExpires: 1 } });
+
+    // Invalidate every existing session (refresh tokens, outstanding access tokens, sockets)
+    await revokeUserSessions(user._id);
 
     res.json({
       success: true,
@@ -104,7 +135,7 @@ const resetPassword = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Reset password error:', error);
+    logger.error('Reset password error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Server error resetting password'
@@ -116,7 +147,6 @@ const signup = async (req, res) => {
   try {
     const { email, phone, password, role, ...profileData } = req.body;
 
-    console.log('Signup attempt:', { email, phone, role, hasPassword: !!password });
 
     // Validate required fields
     if (!email || !phone || !password || !role) {
@@ -129,18 +159,12 @@ const signup = async (req, res) => {
     // Check if user exists (case-insensitive email check)
     const existingUser = await User.findOne({
       $or: [
-        { email: { $regex: new RegExp(`^${email}$`, 'i') } },
+        { email: String(email).toLowerCase().trim() },
         { phone: phone }
       ]
     });
 
     if (existingUser) {
-      console.log('Existing user found:', { 
-        email: existingUser.email, 
-        phone: existingUser.phone,
-        id: existingUser._id 
-      });
-      
       // Determine which field conflicts
       const emailConflict = existingUser.email?.toLowerCase() === email?.toLowerCase();
       const phoneConflict = existingUser.phone === phone;
@@ -165,8 +189,7 @@ const signup = async (req, res) => {
     }
 
     // Hash password manually (NOT using middleware)
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
 
     // Create user with already hashed password
     const user = await User.create({
@@ -176,7 +199,7 @@ const signup = async (req, res) => {
       role
     });
 
-    console.log('User created:', user._id);
+    logger.debug('User created', { id: String(user._id) });
 
     let profile;
 
@@ -207,13 +230,13 @@ if (role === 'seeker') {
             pinCode: profileData.pinCode
           };
           coordinates = await geocodingService.getCoordinatesFromAddress(addressParts);
-          console.log('Geocoded coordinates during signup:', coordinates);
+          logger.debug('Geocoded coordinates during signup:', coordinates);
         } catch (geocodeError) {
-          console.warn('Geocoding failed during signup, using default coordinates:', geocodeError.message);
+          logger.warn('Geocoding failed during signup, using default coordinates', { error: geocodeError.message });
           // Continue with default coordinates - don't fail signup
         }
       } else {
-        console.warn('Incomplete address for geocoding during signup');
+        logger.warn('Incomplete address for geocoding during signup');
       }
 
       // Build provider data object
@@ -286,9 +309,9 @@ if (role === 'seeker') {
               serviceId: customServiceDoc._id
             };
 
-            console.log('Custom service created:', customServiceDoc._id);
+            logger.debug('Custom service created:', customServiceDoc._id);
           } catch (customServiceError) {
-            console.error('Error creating custom service:', customServiceError);
+            logger.error('Error creating custom service', { error: customServiceError.message });
             // Continue without creating custom service - don't fail signup
           }
         }
@@ -301,30 +324,16 @@ if (role === 'seeker') {
       }
 
       profile = await ServiceProvider.create(providerData);
-      console.log('Provider profile created with service:', profile.service);
+      logger.debug('Provider profile created with service:', profile.service);
     }
 
-    console.log('Profile created:', profile ? profile._id : 'none');
+    logger.debug('Profile created:', profile ? profile._id : 'none');
 
-    // Generate tokens
-    const { accessToken, refreshToken } = generateTokens(user);
-
-    // Save refresh token
-    await Token.create({
-      userId: user._id,
-      refreshToken,
-      userAgent: req.headers['user-agent'],
-      ipAddress: req.ip,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-    });
+    // Generate tokens (refresh token is stored hashed)
+    const { accessToken, refreshToken } = await issueRefreshToken(req, user);
 
     // Set refresh token in cookie
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000
-    });
+    res.cookie('refreshToken', refreshToken, refreshCookieOptions());
 
     // Convert user to JSON (password already excluded by toJSON transform)
     const userResponse = user.toObject();
@@ -341,14 +350,8 @@ if (role === 'seeker') {
     });
 
   } catch (error) {
-    console.error('SIGNUP ERROR DETAILS:', {
-      name: error.name,
-      message: error.message,
-      code: error.code,
-      errors: error.errors
-    });
+    logger.error('Signup error', { name: error.name, code: error.code, error: error.message });
 
-    // Handle specific MongoDB errors
     let errorMessage = 'Server error during registration';
     let statusCode = 500;
 
@@ -356,25 +359,11 @@ if (role === 'seeker') {
       errorMessage = Object.values(error.errors).map(err => err.message).join(', ');
       statusCode = 400;
     } else if (error.code === 11000) {
-      // MongoDB duplicate key error
-      if (error.message.includes('email')) {
-        errorMessage = 'Email already exists';
-      } else if (error.message.includes('phone')) {
-        errorMessage = 'Phone number already exists';
-      } else {
-        errorMessage = 'Duplicate key error';
-      }
+      errorMessage = /phone/.test(error.message) ? 'Phone number already exists' : 'Email already exists';
       statusCode = 400;
     }
 
-    res.status(statusCode).json({
-      success: false,
-      message: errorMessage,
-      error: process.env.NODE_ENV === 'development' ? {
-        message: error.message,
-        stack: error.stack
-      } : undefined
-    });
+    res.status(statusCode).json({ success: false, message: errorMessage });
   }
 };
 
@@ -383,9 +372,10 @@ const login = async (req, res) => {
     const { email, password, role } = req.body;
 
     // Find user with password
-    const user = await User.findOne({ email }).select('+password');
+    const user = await User.findOne({ email: String(email).toLowerCase().trim() }).select('+password');
 
     if (!user) {
+      await bcrypt.compare(String(password), DUMMY_HASH); // constant-ish timing
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials'
@@ -393,7 +383,7 @@ const login = async (req, res) => {
     }
 
     // Compare password using our method
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    const isPasswordValid = await bcrypt.compare(String(password), user.password);
     if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
@@ -416,36 +406,21 @@ const login = async (req, res) => {
       });
     }
 
-    // Update last login
-    user.lastLogin = new Date();
-    await user.save();
+    // Update last login (targeted update: does not re-validate / re-save the whole document)
+    await User.updateOne({ _id: user._id }, { $set: { lastLogin: new Date() } });
 
-    // Generate tokens
-    const { accessToken, refreshToken } = generateTokens(user);
-
-    // Save refresh token
-    await Token.create({
-      userId: user._id,
-      refreshToken,
-      userAgent: req.headers['user-agent'],
-      ipAddress: req.ip,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-    });
+    // Generate tokens (refresh token is stored hashed)
+    const { accessToken, refreshToken } = await issueRefreshToken(req, user);
 
     // Set refresh token in cookie
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000
-    });
+    res.cookie('refreshToken', refreshToken, refreshCookieOptions());
 
     // Get profile based on role (skip for admin)
     let profile = null;
     if (user.role === 'seeker') {
-      profile = await ServiceSeeker.findOne({ userId: user._id });
+      profile = await ServiceSeeker.findOne({ userId: user._id }).lean();
     } else if (user.role === 'provider') {
-      profile = await ServiceProvider.findOne({ userId: user._id });
+      profile = await ServiceProvider.findOne({ userId: user._id }).lean();
     }
 
     // Convert user to JSON (password excluded)
@@ -463,106 +438,111 @@ const login = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Login error:', error);
+    logger.error('Login error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Server error during login',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
 
 const refreshToken = async (req, res) => {
   try {
-    const refreshToken = req.cookies.refreshToken;
+    const presented = req.cookies?.refreshToken;
 
-    if (!refreshToken) {
-      return res.status(401).json({
-        success: false,
-        message: 'Refresh token required'
-      });
+    if (!presented) {
+      return res.status(401).json({ success: false, message: 'Refresh token required' });
     }
 
-    // Verify refresh token
-    const decoded = verifyRefreshToken(refreshToken);
+    const decoded = verifyRefreshToken(presented);
     if (!decoded) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid refresh token'
-      });
+      return res.status(401).json({ success: false, message: 'Invalid refresh token' });
     }
 
-    // Check if token exists in database
-    const tokenDoc = await Token.findOne({
-      userId: decoded.id,
-      refreshToken
-    });
-
+    // Rotation with a short grace window. A used token document is kept (marked usedAt) so that:
+    //  - a concurrent/retried refresh within REFRESH_GRACE_MS (two tabs, lost response) is re-issued
+    //  - a reuse outside the window is theft -> every session of the user is revoked.
+    const hashed = hashToken(presented);
+    const tokenDoc = await Token.findOne({ userId: decoded.id, refreshToken: hashed });
     if (!tokenDoc) {
-      return res.status(401).json({
-        success: false,
-        message: 'Refresh token not found'
-      });
+      // Signed correctly but unknown: logged out / sessions revoked / expired
+      res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+      return res.status(401).json({ success: false, message: 'Session expired. Please log in again.' });
     }
 
-    // Get user
+    let usedAt = tokenDoc.usedAt;
+    if (!usedAt) {
+      // Atomic claim: only one concurrent request wins
+      const claimed = await Token.findOneAndUpdate(
+        { _id: tokenDoc._id, usedAt: { $exists: false } },
+        { $set: { usedAt: new Date() } },
+        { new: true }
+      );
+      usedAt = claimed ? null : (await Token.findById(tokenDoc._id).select('usedAt').lean())?.usedAt;
+    }
+    if (usedAt && Date.now() - new Date(usedAt).getTime() > REFRESH_GRACE_MS) {
+      await revokeUserSessions(decoded.id);
+      res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+      return res.status(401).json({ success: false, message: 'Refresh token reuse detected. Please log in again.' });
+    }
+
     const user = await User.findById(decoded.id);
     if (!user || !user.isActive) {
-      return res.status(401).json({
-        success: false,
-        message: 'User not found or inactive'
-      });
+      return res.status(401).json({ success: false, message: 'User not found or inactive' });
     }
 
-    // Generate new tokens
-    const { accessToken: newAccessToken, refreshToken: newRefreshToken } = generateTokens(user);
+    const { accessToken, refreshToken: newRefreshToken } = await issueRefreshToken(req, user);
+    await Token.updateOne({ _id: tokenDoc._id }, { $set: { replacedBy: hashToken(newRefreshToken) } });
 
-    // Update refresh token in database
-    tokenDoc.refreshToken = newRefreshToken;
-    tokenDoc.expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await tokenDoc.save();
+    // Logout-all / password change racing with this refresh: the version moved while we were
+    // issuing, so discard what we just created instead of resurrecting the session.
+    const latest = await User.findById(user._id).select('tokenVersion isActive').lean();
+    if (!latest || latest.isActive === false || (latest.tokenVersion || 0) !== (user.tokenVersion || 0)) {
+      await Token.deleteOne({ refreshToken: hashToken(newRefreshToken) });
+      res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+      return res.status(401).json({ success: false, message: 'Session expired. Please log in again.' });
+    }
 
-    // Set new refresh token in cookie
-    res.cookie('refreshToken', newRefreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000
-    });
+    res.cookie('refreshToken', newRefreshToken, refreshCookieOptions());
 
     res.json({
       success: true,
       message: 'Token refreshed successfully',
-      data: {
-        accessToken: newAccessToken,
-        role: user.role
-      }
+      data: { accessToken, role: user.role }
     });
-
   } catch (error) {
-    console.error('Refresh token error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error refreshing token'
-    });
+    logger.error('Refresh token error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error refreshing token' });
+  }
+};
+
+/**
+ * Logout from every device: delete all refresh tokens, bump tokenVersion (invalidates every
+ * outstanding access token) and drop live sockets.
+ * @route POST /api/auth/logout-all
+ */
+const logoutAll = async (req, res) => {
+  try {
+    await revokeUserSessions(req.user.id);
+    res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+    res.json({ success: true, message: 'Logged out from all devices' });
+  } catch (error) {
+    logger.error('Logout-all error:', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error during logout' });
   }
 };
 
 const logout = async (req, res) => {
   try {
-    const refreshToken = req.cookies.refreshToken;
+    const presented = req.cookies?.refreshToken;
 
-    if (refreshToken) {
+    if (presented) {
       // Remove refresh token from database
-      await Token.deleteOne({ refreshToken });
+      await Token.deleteOne({ refreshToken: hashToken(presented) });
     }
 
     // Clear cookie
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict'
-    });
+    res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
 
     res.json({
       success: true,
@@ -570,7 +550,7 @@ const logout = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Logout error:', error);
+    logger.error('Logout error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Server error during logout'
@@ -581,8 +561,6 @@ const logout = async (req, res) => {
 // authController.js - Add this function if not exists
 const getProfile = async (req, res) => {
   try {
-    console.log('=== GET PROFILE ===');
-    console.log('User from token:', req.user);
 
     // Get user with fresh data
     const user = await User.findById(req.user.id).select('-password');
@@ -642,12 +620,6 @@ const getProfile = async (req, res) => {
       }
     }
 
-    console.log('Profile response:', {
-      user: user.email,
-      role: user.role,
-      profileExists: !!profile
-    });
-
     res.json({
       success: true,
       data: {
@@ -663,32 +635,48 @@ const getProfile = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get profile error:', error);
+    logger.error('Get profile error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch profile',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 };
 
+// Only these fields may be changed through the generic profile endpoint.
+// (Anything else - walletBalance, isVerified, userId, rating... - is silently dropped.)
+const SEEKER_EDITABLE = ['name', 'gender', 'address', 'profileImage'];
+const PROVIDER_EDITABLE = [
+  'name', 'businessName', 'description', 'experienceYears', 'languages',
+  'startingPrice', 'emergencyCharge', 'extraChargeNote'
+];
+
+const pick = (obj, keys) =>
+  keys.reduce((acc, k) => (obj && obj[k] !== undefined ? { ...acc, [k]: obj[k] } : acc), {});
+
 const updateProfile = async (req, res) => {
   try {
-    const user = req.user;
-    const updateData = req.body;
+    const role = req.user.role;
+    let updated = null;
 
-    if (user.role === 'seeker') {
-      await ServiceSeeker.findOneAndUpdate(
-        { userId: user._id },
-        updateData,
+    if (role === 'seeker') {
+      updated = await ServiceSeeker.findOneAndUpdate(
+        { userId: req.user.id },
+        { $set: pick(req.body, SEEKER_EDITABLE) },
         { new: true, runValidators: true }
       );
-    } else if (user.role === 'provider') {
-      await ServiceProvider.findOneAndUpdate(
-        { userId: user._id },
-        updateData,
+    } else if (role === 'provider') {
+      updated = await ServiceProvider.findOneAndUpdate(
+        { userId: req.user.id },
+        { $set: pick(req.body, PROVIDER_EDITABLE) },
         { new: true, runValidators: true }
       );
+    } else {
+      return res.status(403).json({ success: false, message: 'Not supported for this role' });
+    }
+
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'Profile not found' });
     }
 
     res.json({
@@ -697,10 +685,11 @@ const updateProfile = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update profile error:', error);
-    res.status(500).json({
+    logger.error('Update profile error', { error: error.message });
+    const status = error.name === 'ValidationError' ? 400 : 500;
+    res.status(status).json({
       success: false,
-      message: 'Server error updating profile'
+      message: status === 400 ? error.message : 'Server error updating profile'
     });
   }
 };
@@ -708,7 +697,10 @@ const updateProfile = async (req, res) => {
 const changePassword = async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
-    const user = await User.findById(req.user._id).select('+password');
+    const user = await User.findById(req.user.id).select('+password');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
 
     // Verify current password
     const isMatch = await user.comparePassword(currentPassword);
@@ -719,20 +711,29 @@ const changePassword = async (req, res) => {
       });
     }
 
-    // Update password
-    user.password = newPassword;
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ success: false, message: 'New password must be different from the current one' });
+    }
+
+    // Update password (the model has no pre-save hook, so hash here)
+    user.password = await hashPassword(newPassword);
     await user.save();
 
-    // Revoke all refresh tokens for this user (security measure)
-    await Token.deleteMany({ userId: user._id });
+    // Revoke every session (refresh tokens + access tokens via tokenVersion + sockets), then
+    // start a fresh session for the caller so the current device stays signed in.
+    await revokeUserSessions(user._id);
+    const fresh = await User.findById(user._id).select('email role tokenVersion');
+    const { accessToken, refreshToken: newRefreshToken } = await issueRefreshToken(req, fresh);
+    res.cookie('refreshToken', newRefreshToken, refreshCookieOptions());
 
     res.json({
       success: true,
-      message: 'Password changed successfully. Please login again.'
+      message: 'Password changed successfully. Other sessions were signed out.',
+      data: { accessToken }
     });
 
   } catch (error) {
-    console.error('Change password error:', error);
+    logger.error('Change password error:', { error: error.message });
     res.status(500).json({
       success: false,
       message: 'Server error changing password'
@@ -745,6 +746,7 @@ module.exports = {
   login,
   refreshToken,
   logout,
+  logoutAll,
   getProfile,
   updateProfile,
   changePassword,

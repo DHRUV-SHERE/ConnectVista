@@ -1,3 +1,4 @@
+const logger = require('../utils/logger');
 const cron = require('node-cron');
 const ServiceProvider = require('../models/ServiceProvider');
 const Subscription = require('../models/Subscription');
@@ -17,7 +18,7 @@ async function checkExpiringSubscriptions() {
     const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     const oneDayFromNow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
-    console.log('🔍 Checking for expiring subscriptions...');
+    logger.debug('🔍 Checking for expiring subscriptions...');
 
     // Find all active subscriptions
     const activeSubscriptions = await Subscription.find({
@@ -28,6 +29,7 @@ async function checkExpiringSubscriptions() {
     let expiredCount = 0;
 
     for (const subscription of activeSubscriptions) {
+      if (!subscription.providerId) continue; // provider deleted
       const expiryDate = new Date(subscription.endDate);
       const daysUntilExpiry = Math.ceil((expiryDate - now) / (1000 * 60 * 60 * 24));
 
@@ -43,39 +45,39 @@ async function checkExpiringSubscriptions() {
         });
         
         expiredCount++;
-        console.log(`⏱️  Subscription expired for provider: ${subscription.providerId.user}`);
+        logger.debug(`⏱️  Subscription expired for provider: ${subscription.providerId.userId}`);
         continue;
       }
 
       // Send notification 7 days before expiry
       if (daysUntilExpiry >= 6 && daysUntilExpiry <= 8) {
         await createExpiryNotification(
-          subscription.providerId.user,
+          subscription.providerId.userId,
           subscription.plan,
           expiryDate,
           '7 days'
         );
         notificationsCount++;
-        console.log(`📧 Sent 7-day expiry notice for plan: ${subscription.plan}`);
+        logger.debug(`📧 Sent 7-day expiry notice for plan: ${subscription.plan}`);
       }
 
       // Send notification 1 day before expiry
       if (daysUntilExpiry >= 0 && daysUntilExpiry <= 2) {
         await createExpiryNotification(
-          subscription.providerId.user,
+          subscription.providerId.userId,
           subscription.plan,
           expiryDate,
           '1 day',
           true // urgent
         );
         notificationsCount++;
-        console.log(`📧 Sent 1-day expiry notice for plan: ${subscription.plan}`);
+        logger.debug(`📧 Sent 1-day expiry notice for plan: ${subscription.plan}`);
       }
     }
 
-    console.log(`✅ Subscription check complete. Sent ${notificationsCount} notifications, marked ${expiredCount} as expired.`);
+    logger.debug(`✅ Subscription check complete. Sent ${notificationsCount} notifications, marked ${expiredCount} as expired.`);
   } catch (error) {
-    console.error('❌ Error checking expiring subscriptions:', error);
+    logger.error('❌ Error checking expiring subscriptions:', { error: error.message });
   }
 }
 
@@ -103,25 +105,25 @@ async function createExpiryNotification(userId, plan, expiryDate, timeframe, isU
     // await sendExpiryEmail(userId, plan, expiryDate, timeframe);
     
   } catch (error) {
-    console.error('Error creating expiry notification:', error);
+    logger.error('Error creating expiry notification:', { error: error.message });
   }
 }
 
 // Start the cron job
 function startSubscriptionCron() {
   // Run every day at midnight (00:00)
-  cron.schedule('0 0 * * *', async () => {
-    console.log('⏰ Running subscription expiry check...');
+  const task = cron.schedule('0 0 * * *', async () => {
+    logger.info('Running subscription expiry check');
     await checkExpiringSubscriptions();
   });
 
-  console.log('✅ Subscription expiry cron job started');
-  console.log('📅 Scheduled: Daily at 00:00 (midnight)');
+  logger.info('Subscription expiry cron job scheduled (daily 00:00)');
+  return () => task.stop();
 }
 
 // Manual trigger for testing
 async function manualCheckSubscriptions() {
-  console.log('🔧 Manual subscription check triggered...');
+  logger.debug('🔧 Manual subscription check triggered...');
   await checkExpiringSubscriptions();
 }
 

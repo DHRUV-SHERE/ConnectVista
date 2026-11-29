@@ -26,7 +26,7 @@ const notificationSchema = new mongoose.Schema({
   
   category: {
     type: String,
-    enum: ['booking', 'payment', 'verification', 'system', 'promotion', 'review'],
+    enum: ['booking', 'payment', 'verification', 'system', 'promotion', 'review', 'admin'],
     default: 'system'
   },
   
@@ -62,6 +62,9 @@ notificationSchema.index({ isRead: 1 });
 notificationSchema.index({ category: 1 });
 notificationSchema.index({ createdAt: -1 });
 notificationSchema.index({ userId: 1, isRead: 1 });
+notificationSchema.index({ userId: 1, createdAt: -1 });
+notificationSchema.index({ userId: 1, category: 1, isRead: 1 });
+notificationSchema.index({ category: 1, createdAt: -1 });
 
 const Notification = mongoose.model('Notification', notificationSchema);
 module.exports = Notification;
