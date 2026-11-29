@@ -138,6 +138,7 @@ export default function Services() {
       />
       <DataTable
         caption="Service catalog"
+        exportName="service-catalog"
         columns={columns}
         {...list.tableProps}
         rowKey="_id"

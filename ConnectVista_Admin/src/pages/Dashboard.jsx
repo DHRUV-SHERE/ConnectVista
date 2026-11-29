@@ -53,6 +53,7 @@ export default function Dashboard() {
   const queue = s.pendingVerificationQueue || [];
 
   const pendingCount = c.pendingVerifications ?? 0;
+  const reportCount = c.openReports ?? 0;
   const loading = stats.loading && !stats.data;
 
   return (
@@ -61,11 +62,18 @@ export default function Dashboard() {
         title="Dashboard"
         description="Marketplace health at a glance."
         actions={
-          pendingCount > 0 && (
-            <Button as={Link} to="/admin/verification" variant="soft" size="sm" iconRight={<ArrowRight size={15} />}>
-              {pendingCount} pending {pendingCount === 1 ? 'verification' : 'verifications'}
-            </Button>
-          )
+          <>
+            {reportCount > 0 && (
+              <Button as={Link} to="/admin/reports" variant="soft" size="sm" iconRight={<ArrowRight size={15} />}>
+                {reportCount} open {reportCount === 1 ? 'report' : 'reports'}
+              </Button>
+            )}
+            {pendingCount > 0 && (
+              <Button as={Link} to="/admin/verification" variant="soft" size="sm" iconRight={<ArrowRight size={15} />}>
+                {pendingCount} pending {pendingCount === 1 ? 'verification' : 'verifications'}
+              </Button>
+            )}
+          </>
         }
       />
 

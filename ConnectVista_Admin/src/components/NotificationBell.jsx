@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, LifeBuoy, Mail, ShieldCheck } from 'lucide-react';
+import { Bell, Flag, LifeBuoy, Mail, ShieldCheck } from 'lucide-react';
 import { cx } from './ui';
-import { getAdminNotifications, markNotificationRead } from '../services/api';
+import { io } from 'socket.io-client';
+import { getAdminNotifications, markNotificationRead, TOKEN_KEY } from '../services/api';
 import { timeAgo } from '../lib/format';
 
-const POLL_MS = 60_000;
+const POLL_MS = 120_000; // safety net only; live updates arrive over the socket
+const API_ORIGIN = (() => {
+  try { return new URL(import.meta.env.VITE_API_URL || 'http://localhost:5000/api').origin; } catch { return 'http://localhost:5000'; }
+})();
 
 const QUEUES = [
   { key: 'verifications', label: 'Provider verifications', hint: 'awaiting review', icon: ShieldCheck, to: '/admin/verification' },
   { key: 'supportTickets', label: 'Open support requests', hint: 'need a reply', icon: LifeBuoy, to: '/admin/support' },
   { key: 'contacts', label: 'Pending contact messages', hint: 'unanswered', icon: Mail, to: '/admin/contacts' },
+  { key: 'reports', label: 'Open reports', hint: 'to review', icon: Flag, to: '/admin/reports' },
 ];
 
 /** Header bell: live queue counts + latest admin events. Polls every 60s while the tab is visible. */
@@ -42,6 +47,21 @@ export default function NotificationBell() {
     start();
     document.addEventListener('visibilitychange', onVis);
     return () => { stop(); document.removeEventListener('visibilitychange', onVis); };
+  }, [load]);
+
+  // Live admin events (new verification upload, support ticket, contact message, ...)
+  useEffect(() => {
+    if (!localStorage.getItem(TOKEN_KEY)) return undefined;
+    const socket = io(API_ORIGIN, {
+      auth: (cb) => cb({ token: localStorage.getItem(TOKEN_KEY) }),
+      transports: ['websocket', 'polling'],
+      reconnectionDelayMax: 10000
+    });
+    let first = true;
+    socket.on('connect', () => { if (!first) load(); first = false; }); // resync after a reconnect
+    socket.on('notification:new', () => load());
+    socket.on('notification:counts', () => load());
+    return () => { socket.removeAllListeners(); socket.disconnect(); };
   }, [load]);
 
   useEffect(() => {

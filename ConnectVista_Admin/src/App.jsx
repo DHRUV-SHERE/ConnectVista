@@ -12,6 +12,8 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Users = lazy(() => import("./pages/Users"));
 const Bookings = lazy(() => import("./pages/Bookings"));
 const Revenue = lazy(() => import("./pages/Revenue"));
+const Payments = lazy(() => import("./pages/Payments"));
+const Payouts = lazy(() => import("./pages/Payouts"));
 const Verification = lazy(() => import("./pages/Verification"));
 const Subscriptions = lazy(() => import("./pages/Subscriptions"));
 const Services = lazy(() => import("./pages/Services"));
@@ -19,6 +21,10 @@ const Reviews = lazy(() => import("./pages/Reviews"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Contacts = lazy(() => import("./pages/Contacts"));
 const SupportRequests = lazy(() => import("./pages/SupportRequests"));
+const Reports = lazy(() => import("./pages/Reports"));
+const Broadcast = lazy(() => import("./pages/Broadcast"));
+const ServiceRequests = lazy(() => import("./pages/ServiceRequests"));
+const AuditLog = lazy(() => import("./pages/AuditLog"));
 
 function RouteFallback() {
   return (
@@ -49,12 +55,18 @@ export default function App() {
                 <Route path="users/providers" element={page(<Users />)} />
                 <Route path="bookings" element={page(<Bookings />)} />
                 <Route path="revenue" element={page(<Revenue />)} />
+                <Route path="payments" element={page(<Payments />)} />
+                <Route path="payouts" element={page(<Payouts />)} />
                 <Route path="verification" element={page(<Verification />)} />
                 <Route path="subscriptions" element={page(<Subscriptions />)} />
                 <Route path="services" element={page(<Services />)} />
                 <Route path="reviews" element={page(<Reviews />)} />
                 <Route path="contacts" element={page(<Contacts />)} />
                 <Route path="support" element={page(<SupportRequests />)} />
+                <Route path="broadcast" element={page(<Broadcast />)} />
+                <Route path="reports" element={page(<Reports />)} />
+                <Route path="service-requests" element={page(<ServiceRequests />)} />
+                <Route path="audit-log" element={page(<AuditLog />)} />
                 <Route path="settings" element={page(<Settings />)} />
                 <Route path="*" element={<Navigate to="/admin" replace />} />
               </Route>

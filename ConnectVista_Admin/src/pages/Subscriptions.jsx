@@ -1,4 +1,7 @@
 import { useMemo, useState } from 'react';
+import DateRange from '../components/DateRange';
+import FilterSelect from '../components/FilterSelect';
+import { Tabs } from '../components/ui';
 import { CreditCard, Eye, IndianRupee } from 'lucide-react';
 import { Card, Modal, PageHeader, StatCard } from '../components/ui';
 import { DonutChart } from '../components/charts';
@@ -7,7 +10,7 @@ import StatusBadge from '../components/StatusBadge';
 import { useAsync } from '../hooks/useData';
 import { useServerList } from '../hooks/useServerList';
 import { getDashboardStats, getSubscriptions } from '../services/api';
-import { formatCurrency, formatDate, titleCase } from '../lib/format';
+import { EMPTY_RANGE, formatCurrency, formatDate, titleCase } from '../lib/format';
 
 const providerName = (s) => s.providerId?.businessName || s.providerId?.name || 'Unknown provider';
 
@@ -22,10 +25,13 @@ function Detail({ label, children }) {
 
 export default function Subscriptions() {
   const [selected, setSelected] = useState(null);
+  const [tab, setTab] = useState('all');
+  const [plan, setPlan] = useState('all');
+  const [duration, setDuration] = useState('all');
+  const [range, setRange] = useState(EMPTY_RANGE);
 
-  // GET /subscriptions/all paginates but has no search / status / plan / date filters,
-  // so this table is server-paged only. Plan mix and active count come from the dashboard stats.
-  const list = useServerList(getSubscriptions, {});
+  const list = useServerList(getSubscriptions, { status: tab, plan, duration, from: range.from, to: range.to });
+  const counts = list.body?.counts || {};
   const stats = useAsync(async () => (await getDashboardStats()).data.data, [], { toastError: false });
   const planSplit = useMemo(() => (stats.data?.planMix || []).filter((p) => p.name && p.value > 0), [stats.data]);
   const activeCount = planSplit.reduce((n, p) => n + p.value, 0);
@@ -50,6 +56,16 @@ export default function Subscriptions() {
     <div className="space-y-4">
       <PageHeader title="Subscriptions" description="Provider plans and payment history." />
 
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        aria-label="Subscription status"
+        tabs={[
+          { id: 'all', label: 'All', count: (counts.active || 0) + (counts.cancelled || 0) + (counts.expired || 0) },
+          ...['active', 'cancelled', 'expired'].map((s) => ({ id: s, label: titleCase(s), count: counts[s] ?? 0 })),
+        ]}
+      />
+
       <section aria-label="Subscription totals" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard label="Subscription payments" value={formatCurrency(list.body?.totalRevenue)} icon={IndianRupee} loading={list.loading && !list.body} hint="All successful payments" />
         <StatCard label="Active subscriptions" value={activeCount} icon={CreditCard} loading={stats.loading && !stats.data} />
@@ -62,7 +78,16 @@ export default function Subscriptions() {
             caption="Subscriptions"
             columns={columns}
             {...list.tableProps}
-            searchable={false}
+            searchPlaceholder="Search provider"
+            filters={
+              <>
+                <FilterSelect label="Plan" value={plan} onChange={setPlan}
+                  options={[{ value: 'all', label: 'All plans' }, ...['Basic', 'Professional', 'Business', 'Enterprise'].map((p) => ({ value: p, label: p }))]} />
+                <FilterSelect label="Billing" value={duration} onChange={setDuration}
+                  options={[{ value: 'all', label: 'Any billing' }, { value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly' }]} />
+                <DateRange value={range} onChange={setRange} label="Purchased" />
+              </>
+            }
             exportName="subscriptions"
             rowActions={(s) => [{ label: 'View details', icon: Eye, onClick: () => setSelected(s) }]}
             onRowClick={setSelected}
