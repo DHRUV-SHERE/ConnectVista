@@ -16,6 +16,8 @@ export const supportService = {
     return response.data;
   },
 
+  deleteMyRequest: async (id) => (await api.delete(`/support/my-requests/${id}`)).data,
+
   getSupportRequests: async (page = 1, limit = 10, filters = {}) => {
     const params = new URLSearchParams({
       page,

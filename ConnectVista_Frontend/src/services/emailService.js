@@ -1,25 +1,8 @@
+// Booking / status e-mails are sent by the backend. These stay as silent no-ops so existing callers keep working
+// (they used to log the full booking payload, including personal data, to the browser console).
 
-// Password reset email is now sent by the backend (SMTP). Booking emails are server-side/disabled.
+export const sendNewBookingEmail = () => Promise.resolve({ success: true });
 
-/**
- * Send New Booking Email to Provider
- * DISABLED: EmailJS Free Plan Limit (2 templates only)
- */
-export const sendNewBookingEmail = (data) => {
-  console.log('📧 EmailJS: New Booking email would be sent here (Disabled in Free Plan)', data);
-  return Promise.resolve({ success: true, message: 'Email disabled in free plan' });
-};
+export const sendBookingStatusUpdateEmail = () => Promise.resolve({ success: true });
 
-/**
- * Send Booking Status Update Email to Seeker
- * DISABLED: EmailJS Free Plan Limit (2 templates only)
- */
-export const sendBookingStatusUpdateEmail = (data) => {
-  console.log('📧 EmailJS: Status Update email would be sent here (Disabled in Free Plan)', data);
-  return Promise.resolve({ success: true, message: 'Email disabled in free plan' });
-};
-
-export default {
-  sendNewBookingEmail,
-  sendBookingStatusUpdateEmail
-};
+export default { sendNewBookingEmail, sendBookingStatusUpdateEmail };

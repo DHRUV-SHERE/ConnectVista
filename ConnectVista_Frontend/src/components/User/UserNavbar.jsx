@@ -1,6 +1,6 @@
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
-  Menu, X, User, Bell, LogOut, Home, Compass, CalendarCheck, FileText, Info, Mail, CheckCheck,
+  Menu, X, User, Bell, LogOut, Home, Compass, CalendarCheck, FileText, Info, Mail, CheckCheck, LifeBuoy,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSocket } from "../../contexts/SocketContext";
@@ -19,6 +19,7 @@ const primaryLinks = [
 const secondaryLinks = [
   { to: "/user/about", label: "About", icon: Info },
   { to: "/user/contact", label: "Contact", icon: Mail },
+  { to: "/user/support", label: "Support", icon: LifeBuoy },
 ];
 const bottomLinks = [
   primaryLinks[0],

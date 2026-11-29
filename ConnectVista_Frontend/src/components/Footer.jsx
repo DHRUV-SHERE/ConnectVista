@@ -63,8 +63,8 @@ export default function Footer() {
               </li>
               <li className="flex items-start gap-2.5">
                 <Mail size={16} className="mt-0.5 shrink-0 text-brand" aria-hidden="true" />
-                <a className="break-all hover:text-brand" href="mailto:support.connectvista@gmail.com">
-                  support.connectvista@gmail.com
+                <a className="break-all hover:text-brand" href="mailto:info.hexcodebreaker@gmail.com">
+                  info.hexcodebreaker@gmail.com
                 </a>
               </li>
             </ul>

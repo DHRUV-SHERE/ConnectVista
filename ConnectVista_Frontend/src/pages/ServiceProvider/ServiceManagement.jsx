@@ -75,6 +75,7 @@ export default function ServiceManagement() {
   const [selectedService, setSelectedService] = useState('');
   const [selectedSubServices, setSelectedSubServices] = useState([]);
   const [customService, setCustomService] = useState('');
+  const [customReview, setCustomReview] = useState(null); // { status, reviewNote } of a saved custom service
   const [hasCustomService, setHasCustomService] = useState(false);
   const [search, setSearch] = useState('');
   const query = useDebounced(search, 300);
@@ -95,6 +96,7 @@ export default function ServiceManagement() {
         if (ps.mainService?.name === 'other' && ps.customService) {
           setHasCustomService(true);
           setCustomService(ps.customService.name || '');
+          setCustomReview({ status: ps.customService.status, note: ps.customService.reviewNote });
         }
       }
     } catch (error) {
@@ -259,14 +261,21 @@ export default function ServiceManagement() {
           </label>
           {hasCustomService && (
             <Textarea
-              label="Describe your service"
-              placeholder="Describe your custom service in detail"
+              label="Service name"
+              maxLength={100}
+              placeholder="e.g. Drone repair"
               value={customService}
               onChange={(e) => setCustomService(e.target.value)}
               hint="Custom services are submitted for admin approval before customers can see them."
               wrapperClassName="mt-4"
-              rows={4}
+              rows={2}
             />
+          )}
+          {hasCustomService && customReview && (
+            <p className="mt-3 text-sm text-ink-2" role="status">
+              Status: <strong className="text-ink">{customReview.status === 'approved' ? 'Approved' : customReview.status === 'rejected' ? 'Not approved' : 'Waiting for admin review'}</strong>
+              {customReview.note ? ` - ${customReview.note}` : ''}
+            </p>
           )}
         </Card>
 

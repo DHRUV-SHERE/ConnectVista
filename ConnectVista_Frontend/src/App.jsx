@@ -44,6 +44,7 @@ const UserProfile = lazy(() => import("./pages/User/UserProfile"));
 const UserNotification = lazy(() => import("./pages/User/UserNotification"));
 const UserBookings = lazy(() => import("./pages/User/UserBookings"));
 const UserInvoices = lazy(() => import("./pages/User/UserInvoices"));
+const UserSupport = lazy(() => import("./pages/User/UserSupport"));
 const UserAccountLayout = lazy(() => import("./layout/UserAccountLayout"));
 const ServiceProviderDashboard = lazy(() => import("./pages/ServiceProvider/ServiceProviderDashboard"));
 const ServiceProviderProfile = lazy(() => import("./pages/ServiceProvider/ServiceProviderProfile"));
@@ -145,6 +146,7 @@ function App() {
               <Route path="notifications" element={<Suspense fallback={<RouteFallback />}><UserNotification /></Suspense>} />
               <Route path="bookings" element={<Suspense fallback={<RouteFallback />}><UserBookings /></Suspense>} />
               <Route path="invoices" element={<Suspense fallback={<RouteFallback />}><UserInvoices /></Suspense>} />
+              <Route path="support" element={<Suspense fallback={<RouteFallback />}><UserSupport /></Suspense>} />
               <Route path="chat" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
               <Route path="chat/:bookingId" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
               <Route path="about" element={<Suspense fallback={<RouteFallback />}><CommonAbout /></Suspense>} />

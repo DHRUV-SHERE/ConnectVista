@@ -44,7 +44,7 @@ export const organizationLd = () => ({
   name: SITE,
   url: origin(),
   logo: abs(logo),
-  email: 'support.connectvista@gmail.com',
+  email: 'info.hexcodebreaker@gmail.com',
   telephone: '+91 93168 46548',
   address: {
     '@type': 'PostalAddress',

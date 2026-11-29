@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback, useMemo, lazy, Suspense, memo } from 'react';
 import {
-  Wallet, TrendingUp, ArrowUpRight, ArrowDownRight, Landmark, Plus, History, AlertTriangle, IndianRupee, Download, Pencil,
+  Wallet, TrendingUp, ArrowUpRight, ArrowDownRight, Landmark, Plus, History, AlertTriangle, Eye, IndianRupee, Download, Pencil,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { walletAPI } from '../../services/walletAPI';
 import { useSocket } from '../../contexts/SocketContext';
 import { useModal } from '../../contexts/ModalContext';
 import PaymentGateway from '../../components/PaymentGateway';
+import InvoiceDetailModal from '../../components/Billing/InvoiceDetailModal';
+import { fmtDateTime, inr2 } from '../../components/Billing/billing';
 import { Button, Card, Input, Modal, Skeleton, EmptyState, PageHeader, StatCard, Tabs, Select, Badge } from '../../components/ui';
 import { inr, downloadCSV, fmtDate } from '../../components/ServiceProvider/providerUtils';
 
@@ -20,18 +22,25 @@ const TYPE_LABEL = {
   payout: 'Payout',
   refund: 'Refund',
 };
+const PAYOUT = {
+  pending: { label: 'Pending review', tone: 'warning' },
+  processing: { label: 'Approved, processing', tone: 'brand' },
+  completed: { label: 'Paid', tone: 'success' },
+  failed: { label: 'Rejected, refunded to earnings', tone: 'danger' },
+};
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'earnings', label: 'Earnings analytics' },
 ];
 const EMPTY_WALLET = { walletBalance: 0, pendingEarnings: 0, transactions: [], bankDetails: null };
 
-const TxRow = memo(function TxRow({ tx }) {
+const TxRow = memo(function TxRow({ tx, onView }) {
   const credit = CREDIT_TYPES.includes(tx.type);
   const Icon = credit ? ArrowUpRight : ArrowDownRight;
   const when = new Date(tx.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   return (
-    <li className="flex items-center gap-3 border-t border-line px-4 py-3.5 sm:px-5">
+    <li className="border-t border-line">
+    <button type="button" onClick={() => onView(tx)} aria-label={`View transaction: ${tx.description || TYPE_LABEL[tx.type] || tx.type}`} className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-2/60 focus-visible:outline-2 focus-visible:outline-brand sm:px-5">
       <span className={`grid size-9 shrink-0 place-items-center rounded-full ${credit ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
         <Icon size={18} aria-hidden="true" />
       </span>
@@ -45,6 +54,7 @@ const TxRow = memo(function TxRow({ tx }) {
         </p>
         <p className="tnum text-xs text-ink-3">Bal {inr(tx.balanceAfter)}</p>
       </div>
+    </button>
     </li>
   );
 });
@@ -71,6 +81,11 @@ const ServiceProviderWallet = () => {
   const [showBank, setShowBank] = useState(false);
   const [bank, setBank] = useState({ accountHolder: '', bankName: '', accountNumber: '', ifscCode: '' });
   const [savingBank, setSavingBank] = useState(false);
+  const [payouts, setPayouts] = useState([]);
+  const [viewTx, setViewTx] = useState(null);
+  const [viewInvoice, setViewInvoice] = useState(null);
+  const closeTx = useCallback(() => setViewTx(null), []);
+  const closeInvoice = useCallback(() => setViewInvoice(null), []);
 
   // stable close handlers: the Modal re-focuses its first field whenever onClose changes identity
   const closeTopUp = useCallback(() => setShowTopUp(false), []);
@@ -82,8 +97,12 @@ const ServiceProviderWallet = () => {
     try {
       setLoading(true);
       setError(false);
-      const res = await walletAPI.getWalletDetails();
+      const [res, po] = await Promise.all([
+        walletAPI.getWalletDetails(),
+        walletAPI.getPayouts().catch(() => null),
+      ]);
       if (res.success) setWallet({ ...EMPTY_WALLET, ...res.data });
+      if (po?.success) setPayouts(po.data || []);
     } catch (e) {
       setError(true);
       toast.error(e.message || 'Failed to load wallet data');
@@ -101,21 +120,13 @@ const ServiceProviderWallet = () => {
     setShowGateway(true);
   };
 
-  const handlePaymentSuccess = async () => {
-    try {
-      setProcessing(true);
-      const response = await walletAPI.topUpWallet(topUpAmount);
-      if (response.success) {
-        toast.success('Wallet topped up successfully!');
-        setShowGateway(false);
-        setTopUpAmount('');
-        fetchWallet();
-      }
-    } catch (e) {
-      toast.error(e.message || 'Top-up recording failed');
-    } finally {
-      setProcessing(false);
-    }
+  // PaymentGateway already created the order, verified the payment and credited the wallet server-side;
+  // here we only close and refresh (calling /wallet/topup again would be rejected: no gateway ids).
+  const handlePaymentSuccess = () => {
+    toast.success('Wallet topped up successfully!');
+    setShowGateway(false);
+    setTopUpAmount('');
+    fetchWallet();
   };
 
   const handlePayout = async () => {
@@ -247,14 +258,40 @@ const ServiceProviderWallet = () => {
               </div>
             ) : (
               <>
-                <ul>{transactions.map((tx) => <TxRow key={tx._id} tx={tx} />)}</ul>
+                <ul>{transactions.map((tx) => <TxRow key={tx._id} tx={tx} onView={setViewTx} />)}</ul>
                 <p className="border-t border-line px-5 py-3 text-xs text-ink-3">Showing your latest 50 transactions.</p>
               </>
             )}
           </Card>
 
+          <Card padding="none" className="overflow-hidden">
+            <h2 className="flex items-center gap-2 p-4 text-h3 font-semibold text-ink sm:p-5"><Landmark size={20} className="text-brand" aria-hidden="true" /> Payout requests</h2>
+            {loading ? null : payouts.length === 0 ? (
+              <p className="px-5 pb-5 text-sm text-ink-3">No payout requests yet. Request one once your pending earnings reach the minimum.</p>
+            ) : (
+              <ul>
+                {payouts.map((p) => {
+                  const st = PAYOUT[p.status] || { label: p.status, tone: 'neutral' };
+                  return (
+                    <li key={p._id} className="flex flex-col gap-1 border-t border-line px-4 py-3.5 sm:px-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="tnum text-sm font-semibold text-ink">{inr2(p.amount)}</p>
+                        <Badge tone={st.tone} dot>{st.label}</Badge>
+                      </div>
+                      <p className="tnum text-xs text-ink-3">
+                        Requested {fmtDateTime(p.createdAt)}{p.bankDetails?.bankName ? ` · ${p.bankDetails.bankName} ····${p.bankDetails.accountLast4}` : ''}
+                      </p>
+                      {p.status === 'completed' && p.transactionReference && <p className="text-xs text-ink-2">Reference: <span className="tnum select-all">{p.transactionReference}</span></p>}
+                      {p.remarks && <p className="break-words text-xs text-ink-2">{p.status === 'failed' ? 'Reason' : 'Note'}: {p.remarks}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+
           <p className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
-            <Badge tone="brand">2% platform fee</Badge> is charged on every completed job. Online earnings are settled to your bank account.
+            <Badge tone="brand">Platform fee</Badge> is charged on every completed job (each invoice shows the exact amount). Online earnings are settled to your bank account.
           </p>
         </div>
       )}
@@ -322,6 +359,35 @@ const ServiceProviderWallet = () => {
           ))}
         </form>
       </Modal>
+
+      <Modal
+        open={Boolean(viewTx)}
+        onClose={closeTx}
+        title="Transaction"
+        description={viewTx ? fmtDateTime(viewTx.createdAt) : undefined}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeTx}>Close</Button>
+            {viewTx?.invoiceId && (
+              <Button variant="secondary" iconLeft={<Eye size={15} aria-hidden="true" />} onClick={() => { setViewInvoice({ _id: String(viewTx.invoiceId), invoiceNumber: 'details' }); setViewTx(null); }}>View invoice</Button>
+            )}
+          </>
+        }
+      >
+        {viewTx && (
+          <dl className="flex flex-col gap-2.5 text-sm">
+            <div className="flex justify-between gap-4"><dt className="text-ink-3">Type</dt><dd className="text-ink">{TYPE_LABEL[viewTx.type] || viewTx.type}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-ink-3">Amount</dt><dd className={`tnum font-semibold ${viewTx.amount > 0 ? 'text-success' : 'text-danger'}`}>{viewTx.amount > 0 ? '+' : '-'}{inr2(Math.abs(viewTx.amount))}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-ink-3">Balance after</dt><dd className="tnum text-ink">{inr2(viewTx.balanceAfter)}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-ink-3">Status</dt><dd className="capitalize text-ink">{viewTx.status || 'success'}</dd></div>
+            {viewTx.description && <div className="flex justify-between gap-4"><dt className="shrink-0 text-ink-3">Description</dt><dd className="break-words text-right text-ink">{viewTx.description}</dd></div>}
+            <div className="flex justify-between gap-4"><dt className="text-ink-3">Reference</dt><dd className="tnum select-all text-xs text-ink-2">{String(viewTx._id).slice(-10).toUpperCase()}</dd></div>
+          </dl>
+        )}
+      </Modal>
+
+      <InvoiceDetailModal invoice={viewInvoice} role="provider" onClose={closeInvoice} />
 
       {showGateway && (
         <PaymentGateway

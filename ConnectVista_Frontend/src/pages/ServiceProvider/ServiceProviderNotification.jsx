@@ -12,6 +12,7 @@ const getCategoryIcon = (category, type) => {
     case 'payment': return DollarSign;
     case 'verification': return Shield;
     case 'review': return Star;
+    case 'chat': return MessageSquare;
     case 'promotion': return TrendingUp;
     default:
       if (type === 'success') return UserCheck;
@@ -25,6 +26,7 @@ const categoryTone = {
   review: 'warning',
   payment: 'success',
   verification: 'neutral',
+  chat: 'brand',
   system: 'neutral',
 };
 
@@ -119,22 +121,7 @@ const Notifications = () => {
   const [activeFilter, setActiveFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
-  const { subscribe, unreadCount, setInitialCounts } = useSocket();
-
-  // Mark all as read when visiting this page
-  useEffect(() => {
-    const markAll = async () => {
-      try {
-        const response = await notificationAPI.markAllAsRead();
-        if (response.success) {
-          setInitialCounts({ total: 0, booking: 0, review: 0, payment: 0, system: 0, verification: 0, promotion: 0 });
-        }
-      } catch (err) {
-        console.error('Error marking all as read on mount:', err);
-      }
-    };
-    if (unreadCount > 0) markAll();
-  }, [unreadCount, setInitialCounts]);
+  const { subscribe, unreadCount, setInitialCounts, refreshCounts } = useSocket();
 
   const [notificationSettings, setNotificationSettings] = useState({
     newBookings: true,
@@ -170,31 +157,18 @@ const Notifications = () => {
     }
   }, [page, activeFilter]);
 
-  const fetchUnreadCount = useCallback(async () => {
-    try {
-      const response = await notificationAPI.getUnreadCount();
-      if (response.success) setInitialCounts({ total: response.data.unreadCount });
-    } catch (err) {
-      console.error('Error fetching unread count:', err);
-    }
-  }, [setInitialCounts]);
-
   useEffect(() => {
     fetchNotifications();
-    fetchUnreadCount();
-  }, [fetchNotifications, fetchUnreadCount]);
+    refreshCounts();
+  }, [fetchNotifications, refreshCounts]);
 
   useEffect(() => {
-    const unsubscribeNew = subscribe('booking:new', () => {
-      toast.success('New booking request received!', { duration: 5000 });
-      fetchNotifications();
-    });
-    const unsubscribeCancelled = subscribe('booking:cancelled', () => {
-      fetchNotifications();
-    });
+    // a live notification or a reconnect: refetch the current page (the toast comes from SocketContext)
+    const offNew = subscribe('notification:new', () => fetchNotifications());
+    const offResync = subscribe('socket:reconnected', () => fetchNotifications());
     return () => {
-      unsubscribeNew();
-      unsubscribeCancelled();
+      offNew();
+      offResync();
     };
   }, [subscribe, fetchNotifications]);
 
@@ -243,6 +217,7 @@ const Notifications = () => {
     { id: 'unread', label: 'Unread', count: unreadCount },
     { id: 'booking', label: 'Bookings', count: notifications.filter((n) => n.category === 'booking').length },
     { id: 'payment', label: 'Payments', count: notifications.filter((n) => n.category === 'payment').length },
+    { id: 'chat', label: 'Messages', count: notifications.filter((n) => n.category === 'chat').length },
   ];
 
   const groups = useMemo(() => {

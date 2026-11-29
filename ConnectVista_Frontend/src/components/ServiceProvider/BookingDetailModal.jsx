@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Flag } from 'lucide-react';
+import ReportModal from '../Common/ReportModal';
 import { Badge, Button, Modal, Textarea } from '../ui';
 import { STATUS, formatDate, formatTime } from './BookingsUtils';
+import BookingCharges from '../Billing/BookingCharges';
 
 const BY = { seeker: 'Customer', provider: 'You', admin: 'Admin', system: 'System' };
 
@@ -21,21 +23,30 @@ const Row = ({ label, children }) => (
 
 /** Booking details with the statusHistory timeline. */
 export default function BookingDetailModal({ booking, onClose }) {
+  const [reportTarget, setReportTarget] = useState(null);
   const history = booking?.statusHistory || [];
   const rr = booking?.rescheduleRequest;
   const s = booking ? STATUS[booking.status] || { label: booking.status, tone: 'neutral' } : null;
   return (
+    <>
     <Modal open={Boolean(booking)} onClose={onClose} title="Booking details" description={booking?.seekerId?.name ? `Customer: ${booking.seekerId.name}` : undefined} size="md"
-      footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      footer={<>
+        {booking?.seekerId?._id && <Button variant="ghost" className="mr-auto" iconLeft={<Flag size={15} aria-hidden="true" />} onClick={() => setReportTarget({ type: 'seeker', id: booking.seekerId._id })}>Report customer</Button>}
+        <Button variant="secondary" onClick={onClose}>Close</Button>
+      </>}>
       {booking && (
         <div className="flex flex-col gap-5">
           <dl className="flex flex-col gap-2.5">
             <Row label="Status"><Badge tone={s.tone} dot>{s.label}</Badge></Row>
             <Row label="Schedule">{formatDate(booking.bookingDate)}{booking.bookingTime ? `, ${formatTime(booking.bookingTime)}` : ''}</Row>
-            <Row label="Amount">{'₹'}{booking.totalPrice}</Row>
             {booking.additionalNote && <Row label="Customer note">{booking.additionalNote}</Row>}
             {booking.cancellationReason && <Row label="Cancel reason">{booking.cancellationReason}</Row>}
           </dl>
+
+          <section aria-label="Charges">
+            <h3 className="mb-2 text-sm font-semibold text-ink">Charges</h3>
+            <BookingCharges booking={booking} role="provider" />
+          </section>
 
           {rr && (
             <section aria-label="Reschedule request" className="rounded-card border border-line bg-surface-2 p-3 text-sm">
@@ -74,6 +85,8 @@ export default function BookingDetailModal({ booking, onClose }) {
         </div>
       )}
     </Modal>
+    <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
+    </>
   );
 }
 

@@ -1,11 +1,13 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, Clock, MapPin, MessageSquare, RefreshCw, Search, ShieldCheck, Star, X, XCircle } from "lucide-react";
+import { AlertCircle, CalendarClock, CalendarX, Check, Flag, ChevronLeft, ChevronRight, Clock, MapPin, MessageSquare, Receipt, RefreshCw, Search, ShieldCheck, Star, X, XCircle } from "lucide-react";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
 import { useSocket } from "../../contexts/SocketContext";
 import ReviewModal from "../../components/User/ReviewModal";
+import ReportModal from "../../components/Common/ReportModal";
 import Stars from "../../components/User/Stars";
+import BookingCharges from "../../components/Billing/BookingCharges";
 import { formatDate, formatTime, inr, statusInfo } from "../../components/User/bookingStatus";
 import { useDebouncedValue } from "../../components/User/hooks";
 import { Badge, Button, EmptyState, Input, Modal, PageHeader, Skeleton, Tabs, Textarea, cx } from "../../components/ui";
@@ -83,13 +85,14 @@ function Timeline({ booking }) {
   );
 }
 
-const BookingCard = memo(function BookingCard({ booking, review, cancelling, onChat, onReview, onCancel, onReschedule }) {
+const BookingCard = memo(function BookingCard({ booking, review, cancelling, onChat, onReview, onCancel, onReschedule, onReport }) {
   const status = statusInfo(booking.status);
   const provider = booking.providerId;
   const name = provider?.businessName || provider?.name || "Service provider";
   const canChat = ["pending", "accepted", "confirmed", "in-progress"].includes(booking.status);
   const canCancel = booking.status === "pending" || booking.status === "accepted";
   const canReschedule = canCancel;
+  const canReport = booking.status !== "pending";
   const rr = booking.rescheduleRequest;
   const rrPending = rr?.status === "pending" && booking.status === "accepted";
 
@@ -114,6 +117,16 @@ const BookingCard = memo(function BookingCard({ booking, review, cancelling, onC
         <div><dt className="flex items-center gap-1 text-xs text-ink-3"><Clock size={11} aria-hidden="true" />Time</dt><dd className="tnum font-medium text-ink">{formatTime(booking.bookingTime)}</dd></div>
         <div className="col-span-2 sm:col-span-1"><dt className="text-xs text-ink-3">Amount</dt><dd className="tnum font-display text-lg font-semibold text-ink">{inr(booking.totalPrice)}</dd></div>
       </dl>
+
+      <details className="group mt-3">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-control px-1 py-1 text-sm font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+          <Receipt size={15} aria-hidden="true" />View charges
+        </summary>
+        <div className="mt-2">
+          <BookingCharges booking={booking} role="seeker" />
+          {booking.invoiceId && <Link to="/user/invoices" className="mt-2 inline-block text-sm font-medium text-brand hover:underline">Open invoice</Link>}
+        </div>
+      </details>
 
       {booking.serviceAddress?.street && (
         <p className="mt-3 flex items-start gap-2 rounded-control bg-surface-2 px-3 py-2 text-sm text-ink-2">
@@ -150,11 +163,12 @@ const BookingCard = memo(function BookingCard({ booking, review, cancelling, onC
         </p>
       )}
 
-      {(canChat || canCancel || canReschedule || (booking.status === "completed" && !booking.isReviewed)) && (
+      {(canChat || canCancel || canReschedule || canReport || (booking.status === "completed" && !booking.isReviewed)) && (
         <div className="mt-5 flex flex-wrap gap-2">
           {canChat && <Button size="sm" variant="secondary" onClick={() => onChat(booking._id)} iconLeft={<MessageSquare size={15} aria-hidden="true" />}>Message</Button>}
           {booking.status === "completed" && !booking.isReviewed && <Button size="sm" onClick={() => onReview(booking)} iconLeft={<Star size={15} aria-hidden="true" />}>Rate experience</Button>}
           {canReschedule && <Button size="sm" variant="secondary" onClick={() => onReschedule(booking)} iconLeft={<CalendarClock size={15} aria-hidden="true" />}>{rrPending ? "Change request" : "Reschedule"}</Button>}
+          {canReport && <Button size="sm" variant="ghost" onClick={() => onReport(booking)} iconLeft={<Flag size={15} aria-hidden="true" />}>Report a problem</Button>}
           {canCancel && <Button size="sm" variant="ghost" className="ml-auto text-danger hover:!bg-danger-soft" loading={cancelling} onClick={() => onCancel(booking)}>Cancel booking</Button>}
         </div>
       )}
@@ -189,6 +203,7 @@ const UserBookings = () => {
   const [state, setState] = useState({ status: "loading", items: [], pagination: null });
   const [page, setPage] = useState(1);
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null);
@@ -230,12 +245,13 @@ const UserBookings = () => {
 
   useEffect(() => {
     const offs = [
-      subscribe("booking:accepted", () => { toast.success("Your booking was accepted"); fetchBookings(); }),
-      subscribe("booking:rejected", () => { toast.error("Your booking was rejected"); fetchBookings(); }),
-      subscribe("booking:reschedule-accepted", () => { toast.success("Your reschedule request was accepted"); fetchBookings(); }),
-      subscribe("booking:reschedule-rejected", () => { toast.error("Your reschedule request was declined"); fetchBookings(); }),
-      subscribe("booking:started", () => { toast.success("Your service has started"); fetchBookings(); }),
-      subscribe("booking:completed", () => { toast.success("A service was completed. Please rate the provider."); fetchBookings(); }),
+      subscribe("booking:accepted", () => fetchBookings()),
+      subscribe("booking:rejected", () => fetchBookings()),
+      subscribe("booking:reschedule-accepted", () => fetchBookings()),
+      subscribe("booking:reschedule-rejected", () => fetchBookings()),
+      subscribe("booking:started", () => fetchBookings()),
+      subscribe("booking:completed", () => fetchBookings()),
+      subscribe("socket:reconnected", () => fetchBookings()),
     ];
     return () => offs.forEach((off) => off());
   }, [subscribe, fetchBookings]);
@@ -332,7 +348,7 @@ const UserBookings = () => {
         <ul className="space-y-4">
           {visible.map((b) => (
             <li key={b._id}>
-              <BookingCard booking={b} review={reviews[b._id]} cancelling={cancelling === b._id} onChat={onChat} onReview={setReviewTarget} onCancel={onCancel} onReschedule={openReschedule} />
+              <BookingCard booking={b} review={reviews[b._id]} cancelling={cancelling === b._id} onChat={onChat} onReview={setReviewTarget} onCancel={onCancel} onReschedule={openReschedule} onReport={(bk) => setReportTarget({ type: "booking", id: bk._id })} />
             </li>
           ))}
         </ul>
@@ -385,6 +401,7 @@ const UserBookings = () => {
         </form>
       </Modal>
 
+      <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
       <ReviewModal isOpen={!!reviewTarget} onClose={closeReview} booking={reviewTarget} onSuccess={fetchBookings} />
     </div>
   );

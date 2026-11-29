@@ -1,8 +1,9 @@
 import { memo, useState, useMemo, useCallback, useEffect } from 'react';
-import { Star, MessageSquare, Search, RefreshCw, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, CornerDownRight } from 'lucide-react';
+import { Star, MessageSquare, Search, RefreshCw, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, CornerDownRight, Flag } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { reviewsProviderAPI } from '../../services/providerBookingsAPI';
 import { useSocket } from '../../contexts/SocketContext';
+import ReportModal from '../../components/Common/ReportModal';
 import {
   Button, Input, Select, Textarea, Card, Modal, Skeleton, EmptyState, Tabs, PageHeader, cx,
 } from '../../components/ui';
@@ -39,7 +40,7 @@ function Stars({ value, size = 16 }) {
   );
 }
 
-const ReviewItem = memo(function ReviewItem({ review, onReply }) {
+const ReviewItem = memo(function ReviewItem({ review, onReply, onReport }) {
   const name = review.seekerId?.name || 'Anonymous customer';
   const replied = Boolean(review.providerReply?.text);
   return (
@@ -69,6 +70,14 @@ const ReviewItem = memo(function ReviewItem({ review, onReply }) {
               <Button size="sm" variant="secondary" iconLeft={<MessageSquare size={15} aria-hidden="true" />} onClick={() => onReply(review)}>
                 Reply
               </Button>
+              <Button size="sm" variant="ghost" className="ml-2" iconLeft={<Flag size={15} aria-hidden="true" />} onClick={() => onReport(review)}>
+                Report
+              </Button>
+            </div>
+          )}
+          {replied && (
+            <div className="mt-2">
+              <Button size="sm" variant="ghost" iconLeft={<Flag size={15} aria-hidden="true" />} onClick={() => onReport(review)}>Report review</Button>
             </div>
           )}
         </div>
@@ -111,6 +120,7 @@ const Reviews = () => {
   const query = useDebounced(search, 300);
 
   const [replyTarget, setReplyTarget] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
   const [replyText, setReplyText] = useState('');
   const [posting, setPosting] = useState(false);
 
@@ -309,7 +319,7 @@ const Reviews = () => {
             />
           ) : (
             <ul className="divide-y divide-line">
-              {filtered.map((r) => <ReviewItem key={r._id} review={r} onReply={openReply} />)}
+              {filtered.map((r) => <ReviewItem key={r._id} review={r} onReply={openReply} onReport={(rv) => setReportTarget({ type: 'review', id: rv._id })} />)}
             </ul>
           )}
 
@@ -348,6 +358,7 @@ const Reviews = () => {
           rows={4}
         />
       </Modal>
+      <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
     </div>
   );
 };

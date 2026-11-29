@@ -102,8 +102,9 @@ export const generateInvoicePDF = async (invoice) => {
 
   doc.setFont('helvetica', 'bold');
   doc.text(`Status:`, 120, 75);
-  doc.setTextColor(34, 197, 94); // Green
-  doc.text(invoice.paymentStatus?.toUpperCase() || 'PAID', 140, 75);
+  const statusColors = { paid: [34, 197, 94], pending: [217, 119, 6], failed: [220, 38, 38], refunded: [107, 114, 128] };
+  doc.setTextColor(...(statusColors[invoice.paymentStatus] || secondaryColor));
+  doc.text((invoice.paymentStatus === 'pending' ? 'UNPAID' : invoice.paymentStatus?.toUpperCase()) || 'PAID', 140, 75);
   doc.setTextColor(0, 0, 0);
 
   doc.setFont('helvetica', 'bold');
@@ -115,7 +116,7 @@ export const generateInvoicePDF = async (invoice) => {
   const tableData = invoice.items.map((item, idx) => [
     idx + 1,
     item.description,
-    `INR ${parseFloat(item.amount).toLocaleString()}`
+    `INR ${parseFloat(item.amount).toLocaleString('en-IN')}`
   ]);
 
   // Add visiting charge if exists
@@ -123,7 +124,7 @@ export const generateInvoicePDF = async (invoice) => {
     tableData.push([
       '',
       'Visiting/Inspection Charge (Fixed)',
-      `INR ${invoice.visitingCharge.toLocaleString()}`
+      `INR ${invoice.visitingCharge.toLocaleString('en-IN')}`
     ]);
   }
 
@@ -150,15 +151,35 @@ export const generateInvoicePDF = async (invoice) => {
   // 4. Totals
   const finalY = (doc.lastAutoTable?.finalY || 150) + 10;
   
+  const money = (n) => `INR ${Number(n || 0).toLocaleString('en-IN')}`;
+  let y = finalY;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text('Grand Total:', 120, finalY);
+  doc.setTextColor(0, 0, 0);
+  doc.text('Grand Total:', 120, y);
   doc.setFontSize(14);
   doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.text(`INR ${invoice.grandTotal.toLocaleString()}`, 160, finalY);
+  doc.text(money(invoice.grandTotal), 160, y);
+
+  // Visiting charge already collected online, and what is left to pay
+  const visitingPaid = invoice.visitingPaidAmount || invoice.breakdown?.visitingPaid || 0;
+  if (visitingPaid > 0) {
+    y += 8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(secondaryColor[0], secondaryColor[1], secondaryColor[2]);
+    doc.text('Visiting charge paid online:', 120, y);
+    doc.text(`- ${money(visitingPaid)}`, 160, y);
+    y += 8;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(0, 0, 0);
+    doc.text(invoice.paymentStatus === 'paid' ? 'Amount settled:' : 'Balance payable:', 120, y);
+    doc.text(money(Math.max((invoice.grandTotal || 0) - visitingPaid, 0)), 160, y);
+  }
 
   // 5. Digital Signature section
-  const sigY = finalY + 30;
+  const sigY = y + 30;
   doc.setTextColor(0, 0, 0);
   doc.setDrawColor(200, 200, 200);
   doc.line(15, sigY + 15, 75, sigY + 15);
@@ -186,7 +207,7 @@ export const generateInvoicePDF = async (invoice) => {
   doc.setTextColor(secondaryColor[0], secondaryColor[1], secondaryColor[2]);
   const footerY = 280;
   doc.text('Thank you for using ConnectVista! This is a system-generated electronic invoice.', 105, footerY, { align: 'center' });
-  doc.text('For support, contact support@connectvista.com', 105, footerY + 5, { align: 'center' });
+  doc.text('For support, contact info.hexcodebreaker@gmail.com', 105, footerY + 5, { align: 'center' });
 
   // Save the PDF
   doc.save(`Invoice_${invoice.invoiceNumber}.pdf`);

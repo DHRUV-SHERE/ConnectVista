@@ -1,30 +1,20 @@
 import api from './api';
 
+const storeFreshToken = (response) => {
+  // a password change revokes every session and returns a fresh access token for this device
+  const fresh = response.data?.data?.accessToken;
+  if (fresh) {
+    try { localStorage.setItem('accessToken', fresh); } catch { /* ignore */ }
+  }
+  return response.data;
+};
+
 export const settingsAPI = {
-  getSettings: async () => {
-    const response = await api.get('/settings');
-    return response.data;
-  },
+  getSettings: async () => (await api.get('/settings')).data,
 
-  updateProfile: async (data) => {
-    const response = await api.put('/settings/profile', data);
-    return response.data;
-  },
+  updateProfile: async (data) => (await api.put('/settings/profile', data)).data,
 
-  changePassword: async (data) => {
-    const response = await api.put('/settings/password', data);
-    return response.data;
-  },
-
-  updateNotifications: async (data) => {
-    const response = await api.put('/settings/notifications', data);
-    return response.data;
-  },
-
-  updatePrivacy: async (data) => {
-    const response = await api.put('/settings/privacy', data);
-    return response.data;
-  },
+  changePassword: async (data) => storeFreshToken(await api.put('/settings/password', data)),
 
   getNotificationPreferences: async () => (await api.get('/settings/notification-preferences')).data,
 
@@ -34,10 +24,7 @@ export const settingsAPI = {
   /** Revokes every session. Caller must clear local session and redirect to login. */
   logoutAll: async () => (await api.post('/auth/logout-all')).data,
 
-  downloadData: async () => {
-    const response = await api.get('/settings/download-data');
-    return response.data;
-  }
+  downloadData: async () => (await api.get('/settings/download-data')).data,
 };
 
 export default settingsAPI;

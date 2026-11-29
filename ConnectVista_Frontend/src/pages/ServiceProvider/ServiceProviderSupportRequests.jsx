@@ -97,13 +97,13 @@ const ProviderSupportRequests = () => {
   const handleDelete = useCallback(async (id) => {
     if (!window.confirm('Are you sure you want to delete this support request?')) return;
     try {
-      const response = await supportService.deleteSupportRequest(id);
+      const response = await supportService.deleteMyRequest(id);
       if (response.success) {
         toast.success('Request deleted successfully');
         fetchRequests();
       }
     } catch {
-      toast.error('Failed to delete request');
+      toast.error('This request can no longer be withdrawn');
     }
   }, [fetchRequests]);
 

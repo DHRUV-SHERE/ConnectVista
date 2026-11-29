@@ -74,7 +74,7 @@ export default function RefundPolicy() {
     {
       title: "8. Contact for refunds",
       content: `For refund-related queries:
-      • Email: support.connectvista@gmail.com
+      • Email: info.hexcodebreaker@gmail.com
       • Phone: +91 93168 46548
       • Response time: Within 24-48 hours
       • Include booking ID in all communications`,

@@ -4,6 +4,17 @@ import API from "../services/api";
  * AI features are proxied through the backend (/ai/*) so no API key ships in the browser bundle.
  */
 
+let aiStatusPromise = null;
+/** Whether the backend has an AI key configured. Cached; resolves false on any error (never throws, never logs). */
+export const isAIAvailable = () => {
+  if (!aiStatusPromise) {
+    aiStatusPromise = API.get("/ai/status")
+      .then((res) => !!res.data?.data?.available)
+      .catch(() => false);
+  }
+  return aiStatusPromise;
+};
+
 /**
  * Generate a review comment based on stars and optional tags
  * @param {number} rating - Star rating (1-5)
@@ -20,7 +31,7 @@ export const generateAIReview = async (rating, tags = [], serviceName = "") => {
     });
     return (res.data?.data?.review || "").trim();
   } catch (error) {
-    console.warn("AI review suggestion failed:", error.userMessage || error.message);
+    void error; // AI is optional: the caller shows a friendly message
     return "";
   }
 };

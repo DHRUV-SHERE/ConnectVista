@@ -12,6 +12,9 @@ import ProviderProfileModal from "../../components/User/ProviderProfileModal";
 import BookingModal from "./UserBookingModel";
 import { ACTIVE_STATUSES, inr } from "../../components/User/bookingStatus";
 import Stars from "../../components/User/Stars";
+import SavedAddresses from "../../components/User/SavedAddresses";
+import { SessionsList, ChangeEmailForm, DataAndDeletion } from "../../components/Common/AccountSections";
+import { accountAPI } from "../../services/accountAPI";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -28,6 +31,7 @@ function EditProfileForm({ profile, user, onSaved }) {
     city: a.city || "",
     state: a.state || "",
     pinCode: a.pinCode || "",
+    phone: user?.phone || "",
   });
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
@@ -38,11 +42,14 @@ function EditProfileForm({ profile, user, onSaved }) {
     const next = {};
     if (!form.name.trim()) next.name = "Enter your name";
     if (form.pinCode && !/^\d{6}$/.test(form.pinCode)) next.pinCode = "Use a 6 digit PIN code";
+    if (form.phone && !/^[+\d][\d\s-]{6,17}$/.test(form.phone.trim())) next.phone = "Enter a valid phone number";
     setErrors(next);
     if (Object.keys(next).length) return;
     setSaving(true);
     try {
-      const res = await serviceAPI.updateSeekerProfile({ ...form, name: form.name.trim() });
+      const { phone, ...profileFields } = form;
+      if (phone.trim() && phone.trim() !== (user?.phone || "")) await accountAPI.updateProfile({ phone: phone.trim() });
+      const res = await serviceAPI.updateSeekerProfile({ ...profileFields, name: form.name.trim() });
       if (res.success) {
         await refreshProfile();
         toast.success("Profile updated");
@@ -58,6 +65,7 @@ function EditProfileForm({ profile, user, onSaved }) {
   return (
     <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
       <Input wrapperClassName="sm:col-span-2" label="Full name" required autoComplete="name" value={form.name} onChange={set("name")} error={errors.name} />
+      <Input wrapperClassName="sm:col-span-2" label="Phone number" type="tel" autoComplete="tel" value={form.phone} onChange={set("phone")} error={errors.phone} />
       <Input wrapperClassName="sm:col-span-2" label="Street address" autoComplete="street-address" value={form.address} onChange={set("address")} />
       <Input label="City" autoComplete="address-level2" value={form.city} onChange={set("city")} />
       <Input label="State" autoComplete="address-level1" value={form.state} onChange={set("state")} />
@@ -239,7 +247,7 @@ const Section = ({ title, description, children }) => (
 );
 
 const UserProfile = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, logout, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const [tab, setTab] = useState("overview");
   const [bookings, setBookings] = useState({ status: "loading", items: [] });
@@ -379,14 +387,26 @@ const UserProfile = () => {
           <Section title="Personal details" description="Used on your bookings and to find providers near you.">
             <EditProfileForm profile={profile} user={user} />
           </Section>
+          <Section title="Saved addresses" description="Used to fill in your bookings faster.">
+            <SavedAddresses />
+          </Section>
+          <Section title="Login e-mail">
+            <ChangeEmailForm currentEmail={user?.email} onChanged={() => refreshProfile()} />
+          </Section>
           <Section title="Password">
             <PasswordForm />
           </Section>
           <Section title="Notifications" description="Choose how and when we get in touch.">
             <NotificationPreferences />
           </Section>
-          <Section title="Security">
-            <LogoutAllDevices />
+          <Section title="Security" description="Devices signed in to your account.">
+            <div className="space-y-5">
+              <SessionsList />
+              <LogoutAllDevices />
+            </div>
+          </Section>
+          <Section title="Privacy and account">
+            <DataAndDeletion />
           </Section>
           <Section title="Appearance">
             <div className="flex items-center justify-between gap-4">

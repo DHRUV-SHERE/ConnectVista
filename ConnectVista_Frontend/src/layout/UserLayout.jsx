@@ -1,6 +1,6 @@
 import { Outlet } from "react-router-dom";
 import UserNavbar from "../components/User/UserNavbar";
-import Footer from "../components/Footer";
+import Footer from "../components/User/AppFooter";
 import PageTransitionLoader from "../components/PageTransitionLoader";
 
 const Layout = () => {

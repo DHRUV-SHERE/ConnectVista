@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Info } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
+import { accountAPI } from "../../services/accountAPI";
 import { Zap } from "lucide-react";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
@@ -12,12 +15,42 @@ const TIME_SLOTS = [
   ["05:00 PM", "17:00"], ["06:00 PM", "18:00"],
 ];
 
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
 const BookingModal = ({ provider, onClose, onSuccess }) => {
+  const { user } = useAuth();
+  const [schedule, setSchedule] = useState(null);
+  const [addresses, setAddresses] = useState([]);
   const [bookingData, setBookingData] = useState({
     date: "", time: "", address: "", description: "", phone: "", duration: "1", priority: "normal",
   });
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const providerId = provider._id || provider.id;
+  useEffect(() => {
+    let alive = true;
+    serviceAPI.getProviderProfile(providerId).then((r) => { if (alive) setSchedule(r?.data?.schedule || null); }).catch(() => {});
+    accountAPI.listAddresses().then((r) => {
+      if (!alive) return;
+      const list = r?.data || [];
+      setAddresses(list);
+      const def = list.find((a) => a.isDefault) || list[0];
+      if (def) setBookingData((d) => (d.address ? d : { ...d, address: [def.street, def.city, def.state, def.pinCode].filter(Boolean).join(", ") }));
+    }).catch(() => {});
+    if (user?.phone) setBookingData((d) => (d.phone ? d : { ...d, phone: user.phone }));
+    return () => { alive = false; };
+  }, [providerId, user?.phone]);
+
+  // Why the chosen date cannot be booked (leave day / weekly day off / provider paused), or null
+  const dateProblem = useMemo(() => {
+    if (!schedule || !bookingData.date) return null;
+    if (schedule.isAvailable === false) return "This provider is not accepting bookings right now.";
+    if ((schedule.timeOff || []).includes(bookingData.date)) return "This provider is on leave on that date.";
+    const day = WEEKDAYS[new Date(`${bookingData.date}T00:00:00`).getDay()];
+    if (schedule.weeklySchedule?.[day] && schedule.weeklySchedule[day].isAvailable === false) return `This provider does not work on ${day[0].toUpperCase()}${day.slice(1)}s.`;
+    return null;
+  }, [schedule, bookingData.date]);
 
   const services = provider.services || provider.serviceDetails?.subServices || [];
   const mainService = provider.serviceDetails?.mainService || provider.mainService || "";
@@ -35,6 +68,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
     e.preventDefault();
     const next = {};
     if (!bookingData.date) next.date = "Pick a date";
+    else if (dateProblem) next.date = dateProblem;
     if (!bookingData.time) next.time = "Pick a time slot";
     if (!bookingData.address.trim()) next.address = "Enter the service address";
     if (!bookingData.phone.trim()) next.phone = "Enter a contact number";
@@ -123,7 +157,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Input label="Date" type="date" required min={today} value={bookingData.date} onChange={set("date")} disabled={isSubmitting} error={errors.date} />
+          <Input label="Date" type="date" required min={today} value={bookingData.date} onChange={set("date")} disabled={isSubmitting} error={errors.date || dateProblem || undefined} />
           <Select label="Time slot" required value={bookingData.time} onChange={set("time")} disabled={isSubmitting} error={errors.time}>
             <option value="">Select time</option>
             {TIME_SLOTS.map(([label, value]) => <option key={value} value={value}>{label}</option>)}
@@ -137,6 +171,12 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
           </Select>
         </div>
 
+        {addresses.length > 1 && (
+          <Select label="Saved addresses" value="" onChange={(e) => { const a = addresses.find((x) => x._id === e.target.value); if (a) setBookingData((d) => ({ ...d, address: [a.street, a.city, a.state, a.pinCode].filter(Boolean).join(", ") })); }}>
+            <option value="">Use a saved address</option>
+            {addresses.map((a) => <option key={a._id} value={a._id}>{a.label} - {a.street}, {a.city}</option>)}
+          </Select>
+        )}
         <Textarea label="Service address" required rows={2} placeholder="House / street, area, landmark" value={bookingData.address} onChange={set("address")} disabled={isSubmitting} error={errors.address} />
         <Input label="Phone number" type="tel" required autoComplete="tel" placeholder="+91 98765 43210" value={bookingData.phone} onChange={set("phone")} disabled={isSubmitting} error={errors.phone} />
         <Textarea label="Notes for the provider" hint="Optional" rows={3} placeholder="Anything the provider should know before arriving" value={bookingData.description} onChange={set("description")} disabled={isSubmitting} />
@@ -152,6 +192,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
           </div>
           <p className="mt-1 text-xs text-ink-3">Final price may vary. A 5% platform fee is added.</p>
         </dl>
+        <p className="flex items-start gap-2 text-xs text-ink-3"><Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />Cancellation policy: you can cancel or reschedule from My Bookings until the job is completed, with no cancellation fee from ConnectVista. Online payments for a cancelled booking are refunded after our team reviews them. See the <a href="/refund" target="_blank" rel="noreferrer" className="underline">refund policy</a>.</p>
       </form>
     </Modal>
   );

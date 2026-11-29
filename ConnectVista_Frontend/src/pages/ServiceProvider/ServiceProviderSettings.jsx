@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { settingsAPI } from '../../services/settingsAPI';
 import { walletAPI } from '../../services/walletAPI';
 import { clearSession } from '../../services/api';
+import { SessionsList, ChangeEmailForm, DataAndDeletion } from '../../components/Common/AccountSections';
 import { useModal } from '../../contexts/ModalContext';
 import { Button, Input, Select, Card, Badge, Tabs, PageHeader, Skeleton, EmptyState, cx } from '../../components/ui';
 
@@ -164,7 +165,7 @@ const Settings = () => {
           phone: user?.phone || '',
           businessName: provider?.businessName || '',
           businessLocation: provider?.businessAddress?.street || '',
-          businessRegistration: provider?.businessRegistration || 'BRN-123456789',
+          businessRegistration: provider?.businessRegistration || '',
         });
         setBillingInfo({
           currentPlan: billing?.currentPlan || null,
@@ -287,23 +288,6 @@ const Settings = () => {
     window.location.assign('/login');
   };
 
-  const handleDownloadData = async () => {
-    try {
-      const response = await settingsAPI.downloadData();
-      const blob = new Blob([JSON.stringify(response, null, 2)], { type: 'application/json' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `connectvista-data-${new Date().toISOString().split('T')[0]}.json`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      toast.success('Data downloaded successfully');
-    } catch {
-      toast.error('Failed to download data');
-    }
-  };
-
   const setProfile = (k) => (e) => setProfileData({ ...profileData, [k]: e.target.value });
   const setPassword = (k) => (e) => setPasswordData({ ...passwordData, [k]: e.target.value });
   const setBank = (k, fn) => (e) => setBankDetails({ ...bankDetails, [k]: fn ? fn(e.target.value) : e.target.value });
@@ -332,9 +316,9 @@ const Settings = () => {
                   <Input label="Business Owner" iconLeft={<User size={16} />} value={profileData.name} onChange={setProfile('name')} autoComplete="name" />
                   <Input label="Phone Number" type="tel" iconLeft={<Phone size={16} />} value={profileData.phone} onChange={setProfile('phone')} autoComplete="tel" />
                 </div>
-                <Input label="Email Address" type="email" iconLeft={<Mail size={16} />} value={profileData.email} readOnly aria-readonly="true" hint="Email cannot be changed here." className="cursor-not-allowed bg-surface-2 text-ink-2" />
+                <Input label="Email Address" type="email" iconLeft={<Mail size={16} />} value={profileData.email} readOnly aria-readonly="true" hint="Change your login e-mail in the Security tab." className="cursor-not-allowed bg-surface-2 text-ink-2" />
                 <Input label="Business Location" iconLeft={<Globe size={16} />} value={profileData.businessLocation} onChange={setProfile('businessLocation')} />
-                <Input label="Business Registration" iconLeft={<FileText size={16} />} value={profileData.businessRegistration} readOnly aria-readonly="true" className="cursor-not-allowed bg-surface-2 text-ink-2" />
+                <Input label="Business Registration" iconLeft={<FileText size={16} />} value={profileData.businessRegistration} placeholder="Not provided" readOnly aria-readonly="true" className="cursor-not-allowed bg-surface-2 text-ink-2" />
                 <Button onClick={handleSave} loading={profileSaving}>Save Changes</Button>
               </SectionCard>
             )}
@@ -353,15 +337,12 @@ const Settings = () => {
                   </form>
                 </SectionCard>
 
-                <SectionCard icon={Smartphone} title="Active Sessions">
-                  <div className="flex items-center gap-3">
-                    <Smartphone size={20} className="text-ink-3" aria-hidden="true" />
-                    <div className="flex-1">
-                      <p className="font-medium text-ink">Current Session</p>
-                      <p className="text-sm text-ink-3">Currently active</p>
-                    </div>
-                    <Badge tone="success" dot>Active</Badge>
-                  </div>
+                <SectionCard icon={Mail} title="Login e-mail">
+                  <ChangeEmailForm currentEmail={profileData.email} onChanged={(email) => setProfileData((p) => ({ ...p, email: email || p.email }))} />
+                </SectionCard>
+
+                <SectionCard icon={Smartphone} title="Active Sessions" description="Devices currently signed in to your account.">
+                  <SessionsList />
                   <Button variant="secondary" className="border-danger text-danger" iconLeft={<LogOut size={16} />} onClick={handleLogoutAllDevices} loading={loggingOut}>
                     Log out of all devices
                   </Button>
@@ -411,8 +392,8 @@ const Settings = () => {
             )}
 
             {tab === 'privacy' && (
-              <SectionCard icon={Shield} title="Privacy & Data" description="Export a copy of the data we hold about you.">
-                <Button variant="secondary" iconLeft={<Download size={18} />} onClick={handleDownloadData}>Download Your Data</Button>
+              <SectionCard icon={Shield} title="Privacy & Data" description="Export your data or close your account.">
+                <DataAndDeletion />
               </SectionCard>
             )}
 
