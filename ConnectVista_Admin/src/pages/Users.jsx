@@ -1,393 +1,232 @@
-import { useState, useEffect } from 'react';
-import { Search, User, Wrench, Ban, CheckCircle } from 'lucide-react';
+import { useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { Eye, UserCheck, UserRound, UserX, Users as UsersIcon, Wrench } from 'lucide-react';
+import { Badge, Modal, PageHeader, Tabs, Button } from '../components/ui';
 import DataTable from '../components/DataTable';
-import Modal from '../components/Modal';
-import { getSeekers, getProviders, updateUserStatus } from '../services/api';
+import DateRange from '../components/DateRange';
+import { EMPTY_RANGE } from '../lib/format';
+import FilterSelect from '../components/FilterSelect';
+import StatusBadge from '../components/StatusBadge';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { useServerList } from '../hooks/useServerList';
+import { bulkUserStatus, getErrorMessage, getProviders, getSeekers, updateUserStatus } from '../services/api';
+import { formatCurrency, formatDate, formatNumber, initials } from '../lib/format';
+
+const uid = (row) => row.userId?._id || row.userId;
+const joined = (row) => row.userId?.createdAt || row.createdAt;
+
+function Avatar({ name, tone = 'brand' }) {
+  return (
+    <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold ${tone === 'brand' ? 'bg-brand-soft text-brand-ink' : 'bg-surface-2 text-ink-2'}`}>
+      {initials(name)}
+    </span>
+  );
+}
+
+function Detail({ label, children }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 border-b border-line py-2 text-sm last:border-0">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-ink">{children || '-'}</dd>
+    </div>
+  );
+}
 
 export default function Users() {
-  const [activeTab, setActiveTab] = useState('seekers');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const tab = pathname.endsWith('/providers') ? 'providers' : 'seekers';
+  const initialQuery = params.get('q') || '';
+
+  const [status, setStatus] = useState('all');
+  const [verification, setVerification] = useState('all');
+  const [range, setRange] = useState(EMPTY_RANGE);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [seekers, setSeekers] = useState([]);
-  const [providers, setProviders] = useState([]);
+  const [confirm, setConfirm] = useState(null); // { rows, activate }
 
-  useEffect(() => {
-    fetchData();
-  }, [statusFilter]);
+  // Server-side pagination, search and filters. Seekers filter by account status;
+  // providers filter by verification status (the providers endpoint has no account-status filter).
+  const list = useServerList(
+    tab === 'providers' ? getProviders : getSeekers,
+    {
+      _tab: tab,
+      status: tab === 'providers' ? (verification === 'all' ? undefined : verification) : (status === 'all' ? undefined : status),
+      from: range.from, to: range.to,
+    },
+    { initialQuery }
+  );
 
-  useEffect(() => {
-    if (activeTab === 'seekers' && seekers.length === 0) {
-      fetchSeekers();
-    } else if (activeTab === 'providers' && providers.length === 0) {
-      fetchProviders();
-    }
-  }, [activeTab]);
+  const isActive = (row) => row.userId?.isActive !== false;
 
-  const fetchSeekers = async () => {
+  const applyStatus = async (targets, activate, reason) => {
+    const ids = [...new Set(targets.map(uid).filter(Boolean))];
     try {
-      const response = await getSeekers({ status: statusFilter !== 'all' ? statusFilter : undefined });
-      if (response.data.success) {
-        setSeekers(response.data.data);
+      if (ids.length === 1) {
+        await updateUserStatus(ids[0], { isActive: activate });
+        toast.success(`Account ${activate ? 'activated' : 'suspended'}`);
+      } else {
+        const res = await bulkUserStatus({ ids, isActive: activate, ...(reason ? { reason } : {}) });
+        const d = res.data?.data || {};
+        toast.success(`${d.modified ?? ids.length} ${(d.modified ?? ids.length) === 1 ? 'account' : 'accounts'} ${activate ? 'activated' : 'suspended'}`);
+        if (d.skipped?.length) toast.error(`${d.skipped.length} skipped (not found or admin accounts)`);
       }
     } catch (err) {
-      console.error('Failed to fetch seekers:', err);
+      toast.error(getErrorMessage(err));
     }
+    setConfirm(null);
+    setSelectedUser(null);
+    list.reload();
   };
 
-  const fetchProviders = async () => {
-    try {
-      const response = await getProviders({ status: statusFilter !== 'all' ? statusFilter : undefined });
-      if (response.data.success) {
-        setProviders(response.data.data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch providers:', err);
-    }
-  };
+  const name = (r) => r.businessName || r.name || r.userId?.email || 'Unnamed';
 
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      await Promise.all([fetchSeekers(), fetchProviders()]);
-    } catch (err) {
-      console.error('Failed to fetch users:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const filteredSeekers = seekers.filter(user => {
-    const userData = user.user || user.userId || user;
-    const matchesSearch = 
-      (user.name || userData?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (userData?.email || '').toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesSearch;
-  });
-
-  const filteredProviders = providers.filter(user => {
-    const userData = user.userId || user;
-    const matchesSearch = 
-      (userData?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (userData?.businessName || '').toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesSearch;
-  });
-
-  const seekerColumns = [
-    { 
-      key: 'name', 
-      header: 'User',
-      render: (value, row) => {
-        const userData = row.userId || row.user || {};
-        const email = userData.email || row.email || 'N/A';
-        const name = row.name || userData.name || 'N/A';
-        return (
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-              <User className="w-5 h-5 text-blue-600" />
-            </div>
-            <div>
-              <p className="font-medium text-gray-800">{name}</p>
-              <p className="text-sm text-gray-500">{email}</p>
-            </div>
+  const seekerCols = [
+    { key: 'name', header: 'User', accessor: name, primary: true,
+      render: (r) => (
+        <div className="flex items-center gap-2.5">
+          <Avatar name={name(r)} />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-ink">{name(r)}</p>
+            <p className="truncate text-xs text-ink-3">{r.userId?.email || '-'}</p>
           </div>
-        );
-      }
-    },
-    { 
-      key: 'phone', 
-      header: 'Phone',
-      render: (value, row) => {
-        const userData = row.userId || row.user || {};
-        return userData.phone || row.phone || 'N/A';
-      }
-    },
-    { 
-      key: 'bookings', 
-      header: 'Total Bookings',
-      render: (value, row) => row.totalBookings || 0
-    },
-    { 
-      key: 'joinedAt', 
-      header: 'Joined',
-      render: (value, row) => {
-        const userData = row.userId || row.user || {};
-        const createdAt = userData.createdAt || row.createdAt;
-        return createdAt ? new Date(createdAt).toLocaleDateString() : 'N/A';
-      }
-    },
-    { 
-      key: 'isActive', 
-      header: 'Status',
-      render: (value, row) => {
-        const userData = row.userId || row.user || {};
-        const isActive = userData.isActive !== undefined ? userData.isActive : row.isActive;
-        return (
-          <span className={`px-2 py-1 text-xs rounded-full ${
-            isActive !== false ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-          }`}>
-            {isActive !== false ? 'Active' : 'Inactive'}
-          </span>
-        );
-      }
-    },
+        </div>
+      ) },
+    { key: 'phone', header: 'Phone', accessor: (r) => r.userId?.phone || r.phone },
+    { key: 'bookings', header: 'Bookings', align: 'right', accessor: (r) => r.totalBookings || 0 },
+    { key: 'joined', header: 'Joined', accessor: (r) => joined(r) ? new Date(joined(r)).getTime() : null,
+      render: (r) => formatDate(joined(r)), csv: (r) => formatDate(joined(r)) },
+    { key: 'status', header: 'Status', accessor: (r) => (isActive(r) ? 'Active' : 'Suspended'),
+      render: (r) => <StatusBadge status={isActive(r) ? 'active' : 'suspended'} /> },
   ];
 
-  const providerColumns = [
-    { 
-      key: 'name', 
-      header: 'Provider',
-      render: (value, row) => {
-        const userData = row.userId || row.user || {};
-        return (
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
-              <Wrench className="w-5 h-5 text-purple-600" />
-            </div>
-            <div>
-              <p className="font-medium text-gray-800">{row.businessName || row.name || 'N/A'}</p>
-              <p className="text-sm text-gray-500">{userData.email || 'N/A'}</p>
-            </div>
+  const providerCols = [
+    { key: 'name', header: 'Provider', accessor: name, primary: true,
+      render: (r) => (
+        <div className="flex items-center gap-2.5">
+          <Avatar name={name(r)} tone="neutral" />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-ink">{name(r)}</p>
+            <p className="truncate text-xs text-ink-3">{r.userId?.email || '-'}</p>
           </div>
-        );
-      }
-    },
-    { 
-      key: 'service', 
-      header: 'Service',
-      render: (value, row) => {
-        const service = row.service;
-        if (typeof service === 'string') return service;
-        if (service?.name) return service.name;
-        return 'N/A';
-      }
-    },
-    { 
-      key: 'plan', 
-      header: 'Plan',
-      render: () => <span className="text-gray-500">-</span>
-    },
-    { 
-      key: 'totalEarnings', 
-      header: 'Earnings',
-      render: (value) => <span className="font-medium text-green-600">₹{(value || 0).toLocaleString()}</span>
-    },
-    { 
-      key: 'totalJobsCompleted', 
-      header: 'Jobs',
-      render: (value) => value || 0
-    },
-    { 
-      key: 'verificationStatus', 
-      header: 'Verification',
-      render: (value) => {
-        const colors = {
-          'verified': 'bg-green-100 text-green-700',
-          'approved': 'bg-green-100 text-green-700',
-          'pending': 'bg-yellow-100 text-yellow-700',
-          'rejected': 'bg-red-100 text-red-700',
-        };
-        return (
-          <span className={`px-2 py-1 text-xs rounded-full capitalize ${colors[value] || 'bg-gray-100 text-gray-700'}`}>
-            {value || 'pending'}
-          </span>
-        );
-      }
-    },
+        </div>
+      ) },
+    { key: 'service', header: 'Service', accessor: (r) => (typeof r.service === 'string' ? r.service : r.service?.name) },
+    { key: 'earnings', header: 'Earnings', align: 'right', accessor: (r) => r.totalEarnings || 0, render: (r) => formatCurrency(r.totalEarnings), csv: (r) => r.totalEarnings || 0 },
+    { key: 'jobs', header: 'Jobs', align: 'right', accessor: (r) => r.totalJobsCompleted || 0 },
+    { key: 'verification', header: 'Verification', accessor: (r) => r.verificationStatus || 'pending',
+      render: (r) => <StatusBadge status={r.verificationStatus === 'verified' ? 'approved' : r.verificationStatus || 'pending'} /> },
+    { key: 'joined', header: 'Joined', defaultHidden: true, accessor: (r) => joined(r) ? new Date(joined(r)).getTime() : null,
+      render: (r) => formatDate(joined(r)), csv: (r) => formatDate(joined(r)) },
+    { key: 'status', header: 'Account', accessor: (r) => (isActive(r) ? 'Active' : 'Suspended'),
+      render: (r) => <StatusBadge status={isActive(r) ? 'active' : 'suspended'} /> },
   ];
 
-  const handleView = (user) => {
-    setSelectedUser(user);
-    setIsModalOpen(true);
-  };
+  const rowActions = (r) => [
+    { label: 'View details', icon: Eye, onClick: () => setSelectedUser(r) },
+    isActive(r)
+      ? { label: 'Suspend account', icon: UserX, tone: 'danger', onClick: () => setConfirm({ rows: [r], activate: false }) }
+      : { label: 'Activate account', icon: UserCheck, onClick: () => setConfirm({ rows: [r], activate: true }) },
+  ];
 
-  const handleStatusToggle = async (user) => {
-    try {
-      const rawUserData = user.userId || user.user;
-      const userData = rawUserData && typeof rawUserData === 'object' && rawUserData._id ? rawUserData : null;
-      const newStatus = userData?.isActive === false;
-      await updateUserStatus(userData?._id || rawUserData, { isActive: newStatus });
-      fetchData();
-    } catch (err) {
-      console.error('Failed to update status:', err);
-    }
-  };
+  const bulkActions = [
+    { label: 'Activate', icon: UserCheck, onClick: (rs) => setConfirm({ rows: rs, activate: true }) },
+    { label: 'Suspend', icon: UserX, tone: 'danger', onClick: (rs) => setConfirm({ rows: rs, activate: false }) },
+  ];
+
+  const setTab = (id) => navigate(`/admin/users/${id}`);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-        <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
-          <button
-            onClick={() => setActiveTab('seekers')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors ${
-              activeTab === 'seekers' ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-600 hover:text-gray-800'
-            }`}
-          >
-            <User className="w-4 h-4" />
-            Service Seekers ({filteredSeekers.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('providers')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors ${
-              activeTab === 'providers' ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-600 hover:text-gray-800'
-            }`}
-          >
-            <Wrench className="w-4 h-4" />
-            Service Providers ({filteredProviders.length})
-          </button>
-        </div>
+    <div>
+      <PageHeader title="Users" description="Seekers and service providers. Suspending an account signs the user out everywhere and blocks sign-in." />
 
-        <div className="flex gap-3 w-full sm:w-auto">
-          <div className="relative flex-1 sm:flex-none">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 w-full sm:w-64"
-            />
-          </div>
-          
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-          >
-            <option value="all">All Status</option>
-            {activeTab === 'seekers' ? (
-              <>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </>
-            ) : (
-              <>
-                <option value="verified">Verified</option>
-                <option value="approved">Approved</option>
-                <option value="pending">Pending</option>
-                <option value="rejected">Rejected</option>
-              </>
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        aria-label="User type"
+        className="mb-4"
+        tabs={[
+          { id: 'seekers', label: 'Seekers', icon: <UserRound size={15} aria-hidden="true" />, count: tab === 'seekers' ? list.total : undefined },
+          { id: 'providers', label: 'Providers', icon: <Wrench size={15} aria-hidden="true" />, count: tab === 'providers' ? list.total : undefined },
+        ]}
+      />
+
+      <DataTable
+        key={tab}
+        caption={tab === 'providers' ? 'Providers' : 'Seekers'}
+        columns={tab === 'providers' ? providerCols : seekerCols}
+        {...list.tableProps}
+        rowKey="_id"
+        searchPlaceholder={tab === 'providers' ? 'Search provider, email, phone' : 'Search name, email, phone'}
+        exportName={tab}
+        rowActions={rowActions}
+        bulkActions={bulkActions}
+        onRowClick={setSelectedUser}
+        emptyIcon={UsersIcon}
+        emptyTitle={`No ${tab} found`}
+        emptyDescription="Try changing the filters."
+        filters={
+          <>
+            {tab === 'seekers' && (
+              <FilterSelect label="Account status" value={status} onChange={setStatus}
+                options={[{ value: 'all', label: 'All accounts' }, { value: 'active', label: 'Active' }, { value: 'inactive', label: 'Suspended' }]} />
             )}
-          </select>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-        </div>
-      ) : activeTab === 'seekers' ? (
-        <DataTable 
-          columns={seekerColumns} 
-          data={filteredSeekers}
-          onEdit={handleView}
-        />
-      ) : (
-        <DataTable 
-          columns={providerColumns} 
-          data={filteredProviders}
-          onEdit={handleView}
-        />
-      )}
+            {tab === 'providers' && (
+              <FilterSelect label="Verification" value={verification} onChange={setVerification}
+                options={[{ value: 'all', label: 'Any verification' }, { value: 'approved', label: 'Approved' }, { value: 'pending', label: 'Pending' }, { value: 'rejected', label: 'Rejected' }]} />
+            )}
+            <DateRange value={range} onChange={setRange} label="Joined" />
+          </>
+        }
+      />
 
       <Modal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedUser(null);
-        }}
-        title={activeTab === 'seekers' ? 'Service Seeker Details' : 'Service Provider Details'}
-        size="lg"
+        open={!!selectedUser}
+        onClose={() => setSelectedUser(null)}
+        title={selectedUser ? name(selectedUser) : ''}
+        description={tab === 'providers' ? 'Provider profile' : 'Seeker profile'}
+        footer={selectedUser && (
+          isActive(selectedUser)
+            ? <Button variant="danger-soft" iconLeft={<UserX size={15} />} onClick={() => setConfirm({ rows: [selectedUser], activate: false })}>Suspend account</Button>
+            : <Button iconLeft={<UserCheck size={15} />} onClick={() => setConfirm({ rows: [selectedUser], activate: true })}>Activate account</Button>
+        )}
       >
         {selectedUser && (
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-full bg-gray-100 flex items-center justify-center">
-                {activeTab === 'seekers' ? (
-                  <User className="w-8 h-8 text-gray-600" />
-                ) : (
-                  <Wrench className="w-8 h-8 text-gray-600" />
-                )}
-              </div>
-              <div>
-                <h3 className="text-xl font-semibold text-gray-800">
-                  {activeTab === 'seekers' 
-                    ? (selectedUser.name || (selectedUser.userId || selectedUser.user)?.name || 'N/A')
-                    : (selectedUser.businessName || selectedUser.name || 'N/A')}
-                </h3>
-                <p className="text-gray-500">{(selectedUser.userId || selectedUser.user)?.email || selectedUser.email || 'N/A'}</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 p-4 bg-gray-50 rounded-lg">
-              <div>
-                <p className="text-sm text-gray-500">Phone</p>
-                <p className="font-medium text-gray-800">{(selectedUser.userId || selectedUser.user)?.phone || selectedUser.phone || 'N/A'}</p>
-              </div>
-              {activeTab === 'seekers' ? (
-                <>
-                  <div>
-                    <p className="text-sm text-gray-500">Total Bookings</p>
-                    <p className="font-medium text-gray-800">{selectedUser.totalBookings || 0}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-gray-500">Joined</p>
-                    <p className="font-medium text-gray-800">
-                      {((selectedUser.userId || selectedUser.user)?.createdAt || selectedUser.createdAt) 
-                        ? new Date((selectedUser.userId || selectedUser.user)?.createdAt || selectedUser.createdAt).toLocaleDateString() 
-                        : 'N/A'}
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <p className="text-sm text-gray-500">Service</p>
-                    <p className="font-medium text-gray-800">
-                      {typeof selectedUser.service === 'string' 
-                        ? selectedUser.service 
-                        : selectedUser.service?.name || 'N/A'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-gray-500">Total Earnings</p>
-                    <p className="font-medium text-green-600">₹{(selectedUser.totalEarnings || 0).toLocaleString()}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-gray-500">Completed Jobs</p>
-                    <p className="font-medium text-gray-800">{selectedUser.totalJobsCompleted || 0}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-gray-500">Rating</p>
-                    <p className="font-medium text-gray-800">{selectedUser.rating?.average || 0} / 5</p>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-3 pt-4 border-t">
-              <button
-                onClick={() => handleStatusToggle(selectedUser)}
-                className="flex items-center gap-2 px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                {((selectedUser.userId || selectedUser.user)?.isActive === false || selectedUser.isActive === false) ? (
-                  <><CheckCircle className="w-4 h-4" /> Activate</>
-                ) : (
-                  <><Ban className="w-4 h-4" /> Deactivate</>
-                )}
-              </button>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-              >
-                Close
-              </button>
-            </div>
-          </div>
+          <dl>
+            <Detail label="Email">{selectedUser.userId?.email}</Detail>
+            <Detail label="Phone">{selectedUser.userId?.phone || selectedUser.phone}</Detail>
+            <Detail label="Account"><StatusBadge status={isActive(selectedUser) ? 'active' : 'suspended'} /></Detail>
+            <Detail label="Joined">{formatDate(joined(selectedUser))}</Detail>
+            {tab === 'providers' ? (
+              <>
+                <Detail label="Service">{typeof selectedUser.service === 'string' ? selectedUser.service : selectedUser.service?.name}</Detail>
+                <Detail label="Verification"><StatusBadge status={selectedUser.verificationStatus === 'verified' ? 'approved' : selectedUser.verificationStatus || 'pending'} /></Detail>
+                <Detail label="Jobs completed">{formatNumber(selectedUser.totalJobsCompleted)}</Detail>
+                <Detail label="Total earnings">{formatCurrency(selectedUser.totalEarnings)}</Detail>
+                {selectedUser.city && <Detail label="City">{selectedUser.city}</Detail>}
+              </>
+            ) : (
+              <Detail label="Total bookings">{formatNumber(selectedUser.totalBookings)}</Detail>
+            )}
+          </dl>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={!!confirm}
+        onClose={() => setConfirm(null)}
+        tone={confirm?.activate ? 'primary' : 'danger'}
+        title={confirm ? `${confirm.activate ? 'Activate' : 'Suspend'} ${confirm.rows.length === 1 ? 'account' : `${confirm.rows.length} accounts`}?` : ''}
+        description={confirm?.activate
+          ? 'They will be able to sign in and use the platform again.'
+          : 'Suspending signs them out of every device immediately and blocks sign-in until the account is reactivated.'}
+        reasonLabel={confirm?.activate ? undefined : 'Reason (optional, recorded with the change)'}
+        confirmLabel={confirm?.activate ? 'Activate' : 'Suspend'}
+        onConfirm={(reason) => applyStatus(confirm.rows, confirm.activate, reason)}
+      >
+        {confirm && confirm.rows.length === 1 && <Badge tone="neutral">{name(confirm.rows[0])}</Badge>}
+      </ConfirmDialog>
     </div>
   );
 }

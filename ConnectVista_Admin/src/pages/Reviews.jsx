@@ -1,173 +1,173 @@
 import { useState } from 'react';
-import { Search, Star, Flag } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Eye, EyeOff, Flag, FlagOff, Star, Trash2 } from 'lucide-react';
+import { Badge, Button, Modal, PageHeader } from '../components/ui';
 import DataTable from '../components/DataTable';
-import Modal from '../components/Modal';
+import DateRange from '../components/DateRange';
+import FilterSelect from '../components/FilterSelect';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { useServerList } from '../hooks/useServerList';
+import {
+  deleteReview, flagReview, getAdminReviews, getErrorMessage, hideReview, unflagReview, unhideReview,
+} from '../services/api';
+import { EMPTY_RANGE, formatDate, formatDateTime } from '../lib/format';
 
-const mockReviews = [
-  { id: '1', service: 'Plumbing', provider: 'Mike Smith', seeker: 'John Doe', rating: 5, comment: 'Excellent service! Very professional and timely.', date: '2024-12-15', status: 'published' },
-  { id: '2', service: 'Electrical', provider: 'Tom Brown', seeker: 'Jane Wilson', rating: 4, comment: 'Good work, slightly delayed but overall satisfied.', date: '2024-12-14', status: 'published' },
-  { id: '3', service: 'House Cleaning', provider: 'Sarah Davis', seeker: 'Bob Johnson', rating: 2, comment: 'Not satisfied with the work quality.', date: '2024-12-13', status: 'flagged' },
-  { id: '4', service: 'Painting', provider: 'Mike Wilson', seeker: 'Alice Brown', rating: 5, comment: 'Amazing job! Will definitely recommend.', date: '2024-12-12', status: 'published' },
-  { id: '5', service: 'AC Repair', provider: 'John Smith', seeker: 'Charlie Davis', rating: 3, comment: 'Average service, could be better.', date: '2024-12-11', status: 'published' },
-  { id: '6', service: 'Pest Control', provider: 'David Lee', seeker: 'Emma White', rating: 4, comment: 'Good experience overall.', date: '2024-12-10', status: 'published' },
-];
+const provider = (r) => r.providerId?.businessName || r.providerId?.name || 'Unknown provider';
+const seeker = (r) => r.seekerId?.name || 'Unknown seeker';
+
+function Stars({ value }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-ink" aria-label={`${value} out of 5 stars`}>
+      <Star size={14} aria-hidden="true" className="fill-warning text-warning" />
+      <span className="tnum font-medium">{value}</span>
+    </span>
+  );
+}
+
+function State({ r }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {r.isHidden && <Badge tone="danger" dot>Hidden</Badge>}
+      {r.isFlagged && <Badge tone="warning" dot>Flagged</Badge>}
+      {!r.isHidden && !r.isFlagged && <Badge tone="success" dot>Visible</Badge>}
+    </span>
+  );
+}
 
 export default function Reviews() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedReview, setSelectedReview] = useState(null);
+  const [rating, setRating] = useState('all');
+  const [flagged, setFlagged] = useState('all');
+  const [hidden, setHidden] = useState('all');
+  const [range, setRange] = useState(EMPTY_RANGE);
+  const [selected, setSelected] = useState(null);
+  const [action, setAction] = useState(null); // { kind: 'flag'|'hide'|'delete', review }
 
-  const filteredReviews = mockReviews.filter(review => {
-    const matchesSearch = 
-      review.provider.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      review.seeker.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      review.service.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesStatus = statusFilter === 'all' || review.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const list = useServerList(getAdminReviews, { rating, flagged, hidden, from: range.from, to: range.to });
 
-  const columns = [
-    { key: 'service', header: 'Service' },
-    { key: 'provider', header: 'Provider' },
-    { key: 'seeker', header: 'Reviewed By' },
-    { 
-      key: 'rating', 
-      header: 'Rating',
-      render: (value) => (
-        <div className="flex items-center gap-1">
-          {[...Array(5)].map((_, i) => (
-            <Star 
-              key={i} 
-              className={`w-4 h-4 ${i < value ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} 
-            />
-          ))}
-          <span className="ml-1 text-sm text-gray-600">({value})</span>
-        </div>
-      )
-    },
-    { 
-      key: 'comment', 
-      header: 'Comment',
-      render: (value) => (
-        <p className="max-w-xs truncate text-gray-600">{value}</p>
-      )
-    },
-    { key: 'date', header: 'Date' },
-    { 
-      key: 'status', 
-      header: 'Status',
-      render: (value) => (
-        <span className={`px-2 py-1 text-xs rounded-full ${
-          value === 'published' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-        }`}>
-          {value}
-        </span>
-      )
-    },
+  const run = async (fn, okMsg) => {
+    try {
+      await fn();
+      toast.success(okMsg);
+      setSelected(null);
+      list.reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+    setAction(null);
+  };
+
+  const unflag = (r) => run(() => unflagReview(r._id), 'Flag removed');
+  const unhide = (r) => run(() => unhideReview(r._id), 'Review is visible again');
+
+  const rowActions = (r) => [
+    r.isFlagged
+      ? { label: 'Remove flag', icon: FlagOff, onClick: () => unflag(r) }
+      : { label: 'Flag', icon: Flag, onClick: () => setAction({ kind: 'flag', review: r }) },
+    r.isHidden
+      ? { label: 'Unhide', icon: Eye, onClick: () => unhide(r) }
+      : { label: 'Hide', icon: EyeOff, onClick: () => setAction({ kind: 'hide', review: r }) },
+    { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setAction({ kind: 'delete', review: r }) },
   ];
 
-  const handleView = (review) => {
-    setSelectedReview(review);
-    setIsModalOpen(true);
-  };
+  const columns = [
+    { key: 'review', header: 'Review', primary: true, accessor: (r) => r.reviewText,
+      render: (r) => (
+        <div className="min-w-0 max-w-md">
+          <p className="line-clamp-2 text-ink">{r.reviewText || <span className="text-ink-3">No written comment</span>}</p>
+          <p className="truncate text-xs text-ink-3">{seeker(r)} on {provider(r)}</p>
+        </div>
+      ) },
+    { key: 'rating', header: 'Rating', accessor: (r) => r.rating, render: (r) => <Stars value={r.rating} /> },
+    { key: 'date', header: 'Posted', accessor: (r) => formatDate(r.createdAt) },
+    { key: 'state', header: 'State', accessor: (r) => [r.isHidden && 'Hidden', r.isFlagged && 'Flagged'].filter(Boolean).join(', ') || 'Visible', render: (r) => <State r={r} /> },
+  ];
 
-  const handleFlag = (review) => {
-    if (window.confirm('Are you sure you want to flag this review?')) {
-      console.log('Flag review:', review.id);
-    }
-  };
+  const kind = action?.kind;
+  const target = action?.review;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-        <div className="flex gap-3 w-full">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search reviews..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            />
-          </div>
-          
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-          >
-            <option value="all">All Status</option>
-            <option value="published">Published</option>
-            <option value="flagged">Flagged</option>
-          </select>
-        </div>
-      </div>
-
-      <DataTable 
-        columns={columns} 
-        data={filteredReviews}
-        onEdit={handleView}
-        onDelete={handleFlag}
+    <div>
+      <PageHeader title="Reviews" description="Moderate seeker reviews. Hidden reviews disappear from public pages and no longer count toward a provider's rating." />
+      <DataTable
+        caption="Reviews"
+        columns={columns}
+        {...list.tableProps}
+        rowKey="_id"
+        searchPlaceholder="Search review text, seeker or provider"
+        exportName="reviews"
+        onRowClick={setSelected}
+        rowActions={rowActions}
+        emptyIcon={Star}
+        emptyTitle="No reviews"
+        emptyDescription="No reviews match these filters."
+        filters={
+          <>
+            <FilterSelect label="Rating" value={rating} onChange={setRating}
+              options={[{ value: 'all', label: 'Any rating' }, ...[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} star${n === 1 ? '' : 's'}` }))]} />
+            <FilterSelect label="Flagged" value={flagged} onChange={setFlagged}
+              options={[{ value: 'all', label: 'Flagged or not' }, { value: 'true', label: 'Flagged only' }, { value: 'false', label: 'Not flagged' }]} />
+            <FilterSelect label="Visibility" value={hidden} onChange={setHidden}
+              options={[{ value: 'all', label: 'Hidden or visible' }, { value: 'true', label: 'Hidden only' }, { value: 'false', label: 'Visible only' }]} />
+            <DateRange value={range} onChange={setRange} label="Posted" />
+          </>
+        }
       />
 
       <Modal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedReview(null);
-        }}
-        title="Review Details"
+        open={!!selected}
+        onClose={() => setSelected(null)}
+        size="lg"
+        title={selected ? `Review of ${provider(selected)}` : ''}
+        description={selected ? `${seeker(selected)} - ${formatDateTime(selected.createdAt)}` : ''}
+        footer={selected && (
+          <>
+            <Button variant="danger-soft" iconLeft={<Trash2 size={15} />} onClick={() => setAction({ kind: 'delete', review: selected })}>Delete</Button>
+            {selected.isFlagged
+              ? <Button variant="secondary" iconLeft={<FlagOff size={15} />} onClick={() => unflag(selected)}>Remove flag</Button>
+              : <Button variant="secondary" iconLeft={<Flag size={15} />} onClick={() => setAction({ kind: 'flag', review: selected })}>Flag</Button>}
+            {selected.isHidden
+              ? <Button iconLeft={<Eye size={15} />} onClick={() => unhide(selected)}>Unhide</Button>
+              : <Button iconLeft={<EyeOff size={15} />} onClick={() => setAction({ kind: 'hide', review: selected })}>Hide</Button>}
+          </>
+        )}
       >
-        {selectedReview && (
+        {selected && (
           <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1">
-                {[...Array(5)].map((_, i) => (
-                  <Star 
-                    key={i} 
-                    className={`w-5 h-5 ${i < selectedReview.rating ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} 
-                  />
-                ))}
-              </div>
-              <span className="text-lg font-medium text-gray-800">({selectedReview.rating}/5)</span>
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <Stars value={selected.rating} />
+              <State r={selected} />
             </div>
-            
-            <div className="p-4 bg-gray-50 rounded-lg">
-              <p className="text-gray-700">"{selectedReview.comment}"</p>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-sm text-gray-500">Service</p>
-                <p className="font-medium text-gray-800">{selectedReview.service}</p>
+            <p className="whitespace-pre-wrap rounded-control bg-surface-2 p-3 text-sm text-ink">{selected.reviewText || 'No written comment.'}</p>
+            {selected.providerReply?.text && (
+              <div className="rounded-control border border-line p-3 text-sm">
+                <p className="text-xs font-semibold text-ink-3">Provider reply</p>
+                <p className="mt-1 whitespace-pre-wrap text-ink">{selected.providerReply.text}</p>
               </div>
-              <div>
-                <p className="text-sm text-gray-500">Provider</p>
-                <p className="font-medium text-gray-800">{selectedReview.provider}</p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Reviewed By</p>
-                <p className="font-medium text-gray-800">{selectedReview.seeker}</p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Date</p>
-                <p className="font-medium text-gray-800">{selectedReview.date}</p>
-              </div>
-            </div>
-            
-            <div className="flex justify-end gap-3 pt-4 border-t">
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Close
-              </button>
-            </div>
+            )}
+            {selected.isFlagged && <p className="text-sm text-warning">Flagged{selected.flagReason ? `: ${selected.flagReason}` : '.'}</p>}
+            {selected.isHidden && <p className="text-sm text-danger">Hidden{selected.hiddenReason ? `: ${selected.hiddenReason}` : '.'}</p>}
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={!!action}
+        onClose={() => setAction(null)}
+        tone={kind === 'delete' ? 'danger' : 'primary'}
+        title={kind === 'flag' ? 'Flag this review?' : kind === 'hide' ? 'Hide this review?' : 'Delete this review?'}
+        description={
+          kind === 'flag' ? 'Flagged reviews stay visible but are marked for follow-up.'
+            : kind === 'hide' ? 'It disappears from public and provider pages, and the provider rating is recalculated without it. You can unhide it later.'
+              : 'Deleting hides the review everywhere and recalculates the provider rating. It is a soft delete: you can unhide it later from the Hidden filter.'
+        }
+        confirmLabel={kind === 'flag' ? 'Flag' : kind === 'hide' ? 'Hide' : 'Delete'}
+        reasonLabel={kind === 'delete' ? undefined : 'Reason (optional)'}
+        onConfirm={(reason) => {
+          if (kind === 'flag') return run(() => flagReview(target._id, reason), 'Review flagged');
+          if (kind === 'hide') return run(() => hideReview(target._id, reason), 'Review hidden');
+          return run(() => deleteReview(target._id), 'Review deleted');
+        }}
+      />
     </div>
   );
 }

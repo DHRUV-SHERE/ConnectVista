@@ -1,386 +1,156 @@
-import { useState, useEffect } from 'react';
-import { Eye, Trash2, CheckCircle, Clock, AlertCircle, Search, Filter } from 'lucide-react';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { contactService } from '../services/adminServices.js';
+import { CheckCheck, Eye, Mail, Trash2 } from 'lucide-react';
+import { Button, Modal, PageHeader, Select, Tabs, Textarea } from '../components/ui';
+import DataTable from '../components/DataTable';
+import DateRange from '../components/DateRange';
+import { EMPTY_RANGE } from '../lib/format';
+import StatusBadge from '../components/StatusBadge';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { useServerList } from '../hooks/useServerList';
+import { getErrorMessage } from '../services/api';
+import { contactService } from '../services/adminServices';
+import { formatDate, formatDateTime, titleCase } from '../lib/format';
 
-const ContactsPage = () => {
-  const [contacts, setContacts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedContact, setSelectedContact] = useState(null);
-  const [showModal, setShowModal] = useState(false);
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
-  const [total, setTotal] = useState(0);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [adminNotes, setAdminNotes] = useState('');
+const fetchContacts = ({ page, limit, ...filters }) => contactService.getContacts(page, limit, filters);
 
-  const statusColors = {
-    pending: '#FFA500',
-    reviewed: '#1E90FF',
-    resolved: '#32CD32'
-  };
+export default function Contacts() {
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState('all');
+  const [range, setRange] = useState(EMPTY_RANGE);
+  const [selected, setSelected] = useState(null);
+  const [status, setStatus] = useState('pending');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState(null); // rows
 
-  const statusIcons = {
-    pending: Clock,
-    reviewed: Eye,
-    resolved: CheckCircle
-  };
+  const list = useServerList(fetchContacts, { status: tab, from: range.from, to: range.to }, { initialQuery: params.get('q') || '' });
 
-  useEffect(() => {
-    fetchContacts();
-  }, [page, limit, search, statusFilter]);
+  const open = (c) => { setSelected(c); setStatus(c.status); setNotes(c.adminNotes || ''); };
 
-  const fetchContacts = async () => {
+  const save = async () => {
+    setSaving(true);
     try {
-      setLoading(true);
-      const filters = {};
-      if (search) filters.search = search;
-      if (statusFilter) filters.status = statusFilter;
-
-      const response = await contactService.getContacts(page, limit, filters);
-      if (response.success) {
-        setContacts(response.data);
-        setTotal(response.pagination.total);
-      }
-    } catch (error) {
-      toast.error('Failed to load contacts');
-      console.error(error);
+      await contactService.updateContact(selected._id, { status, adminNotes: notes });
+      toast.success('Contact updated');
+      setSelected(null);
+      list.reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const handleViewContact = async (contact) => {
-    try {
-      const response = await contactService.getContactById(contact._id);
-      if (response.success) {
-        setSelectedContact(response.data);
-        setAdminNotes(response.data.adminNotes || '');
-        setShowModal(true);
-      }
-    } catch (error) {
-      toast.error('Failed to load contact details');
-    }
+  const markResolved = async (targets) => {
+    const results = await Promise.allSettled(targets.map((c) => contactService.updateContact(c._id, { status: 'resolved' })));
+    const ok = targets.filter((_, i) => results[i].status === 'fulfilled');
+    if (ok.length) { toast.success(`${ok.length} marked resolved`); list.reload(); }
+    const bad = results.find((r) => r.status === 'rejected');
+    if (bad) toast.error(`${targets.length - ok.length} failed: ${getErrorMessage(bad.reason)}`);
   };
 
-  const handleUpdateStatus = async (newStatus) => {
-    if (!selectedContact) return;
-
-    try {
-      const response = await contactService.updateContact(selectedContact._id, {
-        status: newStatus,
-        adminNotes
-      });
-
-      if (response.success) {
-        toast.success('Contact updated successfully');
-        setSelectedContact(response.data);
-        fetchContacts();
-      }
-    } catch (error) {
-      toast.error('Failed to update contact');
-    }
+  const remove = async (targets) => {
+    const results = await Promise.allSettled(targets.map((c) => contactService.deleteContact(c._id)));
+    const ok = targets.filter((_, i) => results[i].status === 'fulfilled');
+    if (ok.length) { toast.success(`${ok.length} deleted`); list.reload(); }
+    const bad = results.find((r) => r.status === 'rejected');
+    if (bad) toast.error(`${targets.length - ok.length} failed: ${getErrorMessage(bad.reason)}`);
+    setRemoving(null);
+    setSelected(null);
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this contact?')) return;
-
-    try {
-      const response = await contactService.deleteContact(id);
-      if (response.success) {
-        toast.success('Contact deleted successfully');
-        fetchContacts();
-      }
-    } catch (error) {
-      toast.error('Failed to delete contact');
-    }
-  };
-
-  const totalPages = Math.ceil(total / limit);
+  const columns = [
+    { key: 'name', header: 'From', primary: true,
+      render: (c) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium text-ink">{c.name}</p>
+          <p className="truncate text-xs text-ink-3">{c.email}</p>
+        </div>
+      ), accessor: (c) => c.name },
+    { key: 'subject', header: 'Subject', className: 'max-w-xs truncate' },
+    { key: 'phone', header: 'Phone', defaultHidden: true },
+    { key: 'date', header: 'Received', accessor: (c) => new Date(c.createdAt).getTime(), render: (c) => formatDate(c.createdAt), csv: (c) => formatDateTime(c.createdAt) },
+    { key: 'message', header: 'Message', defaultHidden: true, hideOnMobile: true, accessor: (c) => c.message },
+    { key: 'status', header: 'Status', accessor: (c) => c.status, render: (c) => <StatusBadge status={c.status} /> },
+  ];
 
   return (
-    <div className="p-8" style={{ backgroundColor: 'var(--bg-color)' }}>
-      <div className="max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold mb-2" style={{ color: 'var(--text-color)' }}>
-            Contact Submissions
-          </h1>
-          <p style={{ color: 'var(--text-color)' }}>
-            Manage and respond to customer contact form submissions
-          </p>
-        </div>
+    <div>
+      <PageHeader title="Contacts" description="Messages from the public contact form." />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        aria-label="Contact status"
+        className="mb-4"
+        tabs={[
+          { id: 'all', label: 'All', count: tab === 'all' ? list.total : undefined },
+          { id: 'pending', label: 'Pending', count: tab === 'pending' ? list.total : undefined },
+          { id: 'reviewed', label: 'Reviewed', count: tab === 'reviewed' ? list.total : undefined },
+          { id: 'resolved', label: 'Resolved', count: tab === 'resolved' ? list.total : undefined },
+        ]}
+      />
+      <DataTable
+        key={tab}
+        caption="Contact submissions"
+        columns={columns}
+        {...list.tableProps}
+        searchPlaceholder="Search name, email, subject, message"
+        exportName="contacts"
+        onRowClick={open}
+        rowActions={(c) => [
+          { label: 'Open', icon: Eye, onClick: () => open(c) },
+          { label: 'Mark resolved', icon: CheckCheck, hidden: c.status === 'resolved', onClick: () => markResolved([c]) },
+          { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setRemoving([c]) },
+        ]}
+        bulkActions={[
+          { label: 'Mark resolved', icon: CheckCheck, onClick: markResolved },
+          { label: 'Delete', icon: Trash2, tone: 'danger', onClick: (rs) => setRemoving(rs) },
+        ]}
+        emptyIcon={Mail}
+        emptyTitle="No contact messages"
+        emptyDescription="Submissions from the website contact form land here."
+        filters={<DateRange value={range} onChange={setRange} label="Received" />}
+      />
 
-        {/* Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          <div className="flex items-center gap-2 p-3 rounded-lg border" style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)' }}>
-            <Search className="w-5 h-5" style={{ color: 'var(--accent-color)' }} />
-            <input
-              type="text"
-              placeholder="Search by name, email or subject..."
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              className="flex-1 bg-transparent outline-none"
-              style={{ color: 'var(--text-color)' }}
-            />
+      <Modal
+        open={!!selected}
+        onClose={() => setSelected(null)}
+        size="lg"
+        title={selected?.subject || ''}
+        description={selected ? `From ${selected.name} - ${formatDateTime(selected.createdAt)}` : ''}
+        footer={
+          <>
+            <Button variant="danger-soft" iconLeft={<Trash2 size={15} />} onClick={() => setRemoving([selected])}>Delete</Button>
+            <Button loading={saving} onClick={save}>Save changes</Button>
+          </>
+        }
+      >
+        {selected && (
+          <div className="space-y-4">
+            <p className="text-sm">
+              <a className="font-medium text-brand hover:underline" href={`mailto:${selected.email}`}>{selected.email}</a>
+              {selected.phone && <span className="text-ink-3"> - {selected.phone}</span>}
+            </p>
+            <p className="whitespace-pre-wrap rounded-control bg-surface-2 p-3 text-sm text-ink">{selected.message}</p>
+            <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              {['pending', 'reviewed', 'resolved'].map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
+            </Select>
+            <Textarea label="Internal notes" rows={3} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} hint="Only visible to admins." />
           </div>
+        )}
+      </Modal>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            className="p-3 rounded-lg border"
-            style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-          >
-            <option value="">All Status</option>
-            <option value="pending">Pending</option>
-            <option value="reviewed">Reviewed</option>
-            <option value="resolved">Resolved</option>
-          </select>
-
-          <select
-            value={limit}
-            onChange={(e) => {
-              setLimit(parseInt(e.target.value));
-              setPage(1);
-            }}
-            className="p-3 rounded-lg border"
-            style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-          >
-            <option value={10}>10 per page</option>
-            <option value={20}>20 per page</option>
-            <option value={50}>50 per page</option>
-          </select>
-        </div>
-
-        {/* Contacts Table */}
-        <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--border-color)' }}>
-          <table className="w-full">
-            <thead>
-              <tr style={{ backgroundColor: 'var(--card-bg)', borderBottom: `1px solid var(--border-color)` }}>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Name</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Email</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Subject</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Status</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Date</th>
-                <th className="px-6 py-4 text-left font-semibold" style={{ color: 'var(--text-color)' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-8 text-center" style={{ color: 'var(--text-color)' }}>Loading...</td>
-                </tr>
-              ) : contacts.length === 0 ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-8 text-center" style={{ color: 'var(--text-color)' }}>
-                    No contacts found
-                  </td>
-                </tr>
-              ) : (
-                contacts.map((contact) => {
-                  const StatusIcon = statusIcons[contact.status];
-                  return (
-                    <tr key={contact._id} style={{ borderBottom: `1px solid var(--border-color)` }}>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>{contact.name}</td>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>{contact.email}</td>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>
-                        <div className="max-w-xs truncate">{contact.subject}</div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <StatusIcon className="w-4 h-4" style={{ color: statusColors[contact.status] }} />
-                          <span style={{ color: statusColors[contact.status], fontWeight: '600' }}>
-                            {contact.status.charAt(0).toUpperCase() + contact.status.slice(1)}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4" style={{ color: 'var(--text-color)' }}>
-                        {new Date(contact.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleViewContact(contact)}
-                            className="p-2 rounded-lg transition-all"
-                            style={{ backgroundColor: 'var(--accent-color)', color: 'white' }}
-                            title="View details"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(contact._id)}
-                            className="p-2 rounded-lg transition-all"
-                            style={{ backgroundColor: '#dc3545', color: 'white' }}
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination */}
-        <div className="mt-8 flex items-center justify-between">
-          <div style={{ color: 'var(--text-color)' }}>
-            Showing {(page - 1) * limit + 1} to {Math.min(page * limit, total)} of {total} contacts
-          </div>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setPage(Math.max(1, page - 1))}
-              disabled={page === 1}
-              className="px-4 py-2 rounded-lg border disabled:opacity-50"
-              style={{ borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-            >
-              Previous
-            </button>
-            <div className="flex items-center gap-1">
-              {Array.from({ length: totalPages }).map((_, i) => (
-                <button
-                  key={i + 1}
-                  onClick={() => setPage(i + 1)}
-                  className={`px-3 py-2 rounded-lg ${page === i + 1 ? 'font-bold' : ''}`}
-                  style={{
-                    backgroundColor: page === i + 1 ? 'var(--accent-color)' : 'var(--card-bg)',
-                    color: page === i + 1 ? 'white' : 'var(--text-color)',
-                    border: `1px solid var(--border-color)`
-                  }}
-                >
-                  {i + 1}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => setPage(Math.min(totalPages, page + 1))}
-              disabled={page === totalPages}
-              className="px-4 py-2 rounded-lg border disabled:opacity-50"
-              style={{ borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Modal */}
-      {showModal && selectedContact && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto" style={{ backgroundColor: 'var(--card-bg)' }}>
-            <div className="p-8">
-              <div className="flex justify-between items-start mb-6">
-                <h2 className="text-2xl font-bold" style={{ color: 'var(--text-color)' }}>
-                  Contact Details
-                </h2>
-                <button
-                  onClick={() => setShowModal(false)}
-                  className="text-2xl"
-                  style={{ color: 'var(--text-color)' }}
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="space-y-4 mb-6">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Name</label>
-                  <p style={{ color: 'var(--text-color)' }}>{selectedContact.name}</p>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Email</label>
-                  <p style={{ color: 'var(--text-color)' }}>{selectedContact.email}</p>
-                </div>
-                {selectedContact.phone && (
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Phone</label>
-                    <p style={{ color: 'var(--text-color)' }}>{selectedContact.phone}</p>
-                  </div>
-                )}
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Subject</label>
-                  <p style={{ color: 'var(--text-color)' }}>{selectedContact.subject}</p>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Message</label>
-                  <p className="p-4 rounded bg-gray-100" style={{ color: 'var(--text-color)', backgroundColor: 'var(--bg-color)' }}>
-                    {selectedContact.message}
-                  </p>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Submitted</label>
-                  <p style={{ color: 'var(--text-color)' }}>
-                    {new Date(selectedContact.createdAt).toLocaleString()}
-                  </p>
-                </div>
-
-                <div className="pt-4 border-t" style={{ borderColor: 'var(--border-color)' }}>
-                  <label className="block font-semibold mb-2" style={{ color: 'var(--text-color)' }}>Status</label>
-                  <div className="flex gap-2 mb-4">
-                    {['pending', 'reviewed', 'resolved'].map((status) => (
-                      <button
-                        key={status}
-                        onClick={() => handleUpdateStatus(status)}
-                        className={`px-4 py-2 rounded-lg font-semibold transition-all ${
-                          selectedContact.status === status ? 'ring-2' : ''
-                        }`}
-                        style={{
-                          backgroundColor: statusColors[status],
-                          color: 'white',
-                          ...(selectedContact.status === status && { ringColor: 'var(--accent-color)' })
-                        }}
-                      >
-                        {status.charAt(0).toUpperCase() + status.slice(1)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-color)' }}>Admin Notes</label>
-                  <textarea
-                    value={adminNotes}
-                    onChange={(e) => setAdminNotes(e.target.value)}
-                    className="w-full p-3 rounded-lg border"
-                    style={{ backgroundColor: 'var(--bg-color)', borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-                    rows="4"
-                    placeholder="Add internal notes about this contact..."
-                  />
-                  <button
-                    onClick={() => handleUpdateStatus(selectedContact.status)}
-                    className="mt-2 px-4 py-2 rounded-lg font-semibold text-white"
-                    style={{ backgroundColor: 'var(--accent-color)' }}
-                  >
-                    Save Notes
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex gap-2 justify-end">
-                <button
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 rounded-lg border"
-                  style={{ borderColor: 'var(--border-color)', color: 'var(--text-color)' }}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        tone="danger"
+        title={removing ? `Delete ${removing.length === 1 ? 'this message' : `${removing.length} messages`}?` : ''}
+        description="This permanently removes the submission. It cannot be undone."
+        confirmLabel="Delete"
+        onConfirm={() => remove(removing)}
+      />
     </div>
   );
-};
-
-export default ContactsPage;
+}

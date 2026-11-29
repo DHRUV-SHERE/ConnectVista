@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Eye, EyeOff, LogIn } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { adminLogin } from '../services/api';
+import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { adminLogin, getErrorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { Button, Input } from '../components/ui';
+import ThemeToggle from '../components/ThemeToggle';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -11,7 +13,9 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, isAuthenticated } = useAuth();
+
+  if (isAuthenticated) return <Navigate to="/admin" replace />;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -23,101 +27,67 @@ export default function Login() {
       if (response.data.success) {
         login(response.data.data.accessToken);
         navigate('/admin');
+      } else {
+        setError(response.data.message || 'Sign in failed.');
       }
     } catch (err) {
-      console.error('Login error:', err);
-      setError(err.response?.data?.message || 'Invalid credentials');
+      setError(err.response?.status === 401 ? 'Invalid email or password.' : getErrorMessage(err, 'Invalid credentials'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="bg-white rounded-2xl shadow-xl p-8">
-          <div className="text-center mb-8">
-            <div className="flex justify-center mb-4">
-              <img 
-                src="/ConnectVistaLogo.png" 
-                alt="ConnectVista Logo" 
-                className="w-16 h-16 object-contain"
-              />
-            </div>
-            <h1 className="text-2xl font-bold text-gray-800">ConnectVista</h1>
-            <p className="text-gray-500 mt-2">Admin Panel Login</p>
-          </div>
+    <main className="relative grid min-h-screen place-items-center bg-bg p-4">
+      <ThemeToggle className="absolute right-4 top-4" />
+      <div className="w-full max-w-sm">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <img src="/ConnectVistaLogo.png" alt="" width="48" height="48" className="mb-3 size-12 object-contain" />
+          <h1 className="text-h2 font-semibold text-ink">ConnectVista Admin</h1>
+          <p className="mt-1 text-sm text-ink-2">Sign in to manage the marketplace.</p>
+        </div>
 
+        <form onSubmit={handleSubmit} className="space-y-4 rounded-card border border-line bg-surface p-5 sm:p-6" noValidate={false}>
           {error && (
-            <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded-lg">
+            <div role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
               {error}
             </div>
           )}
-
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                placeholder="admin@connectvista.com"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  placeholder="Enter your password"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                >
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <label className="flex items-center">
-                <input type="checkbox" className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500" />
-                <span className="ml-2 text-sm text-gray-600">Remember me</span>
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {loading ? (
-                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <>
-                  <LogIn className="w-5 h-5" />
-                  Sign In
-                </>
-              )}
-            </button>
-          </form>
-
-          <div className="mt-6 text-center">
-            <a href="/" className="text-sm text-gray-500 hover:text-gray-700">
-              Back to Website
-            </a>
-          </div>
-        </div>
+          <Input
+            label="Email"
+            type="email"
+            name="email"
+            autoComplete="username"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="admin@example.com"
+            iconLeft={<Mail size={16} aria-hidden="true" />}
+          />
+          <Input
+            label="Password"
+            type={showPassword ? 'text' : 'password'}
+            name="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            iconLeft={<Lock size={16} aria-hidden="true" />}
+            iconRight={
+              <button
+                type="button"
+                onClick={() => setShowPassword((s) => !s)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                className="grid size-8 place-items-center rounded-control text-ink-3 hover:bg-surface-2 hover:text-ink"
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            }
+          />
+          <Button type="submit" fullWidth size="lg" loading={loading}>Sign in</Button>
+        </form>
       </div>
-    </div>
+    </main>
   );
 }

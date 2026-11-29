@@ -1,256 +1,95 @@
-import { useState } from 'react';
-import { Plus, Edit, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CreditCard, Eye, IndianRupee } from 'lucide-react';
+import { Card, Modal, PageHeader, StatCard } from '../components/ui';
+import { DonutChart } from '../components/charts';
 import DataTable from '../components/DataTable';
-import Modal from '../components/Modal';
+import StatusBadge from '../components/StatusBadge';
+import { useAsync } from '../hooks/useData';
+import { useServerList } from '../hooks/useServerList';
+import { getDashboardStats, getSubscriptions } from '../services/api';
+import { formatCurrency, formatDate, titleCase } from '../lib/format';
 
-const mockSubscriptions = [
-  { id: '1', name: 'Basic', price: 0, duration: 'Forever', features: ['Basic profile', 'Up to 5 bookings/month', 'Email support'], providers: 150, status: 'active' },
-  { id: '2', name: 'Professional', price: 29, duration: 'Monthly', features: ['Enhanced profile', 'Unlimited bookings', 'Priority support', 'Analytics'], providers: 85, status: 'active' },
-  { id: '3', name: 'Business', price: 79, duration: 'Monthly', features: ['Premium profile', 'Unlimited bookings', '24/7 support', 'Advanced analytics', 'Featured listings'], providers: 42, status: 'active' },
-  { id: '4', name: 'Enterprise', price: 199, duration: 'Monthly', features: ['All features', 'Dedicated manager', 'Custom branding', 'API access'], providers: 15, status: 'active' },
-];
+const providerName = (s) => s.providerId?.businessName || s.providerId?.name || 'Unknown provider';
+
+function Detail({ label, children }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 border-b border-line py-2 text-sm last:border-0">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-ink">{children ?? '-'}</dd>
+    </div>
+  );
+}
 
 export default function Subscriptions() {
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [selectedSubscription, setSelectedSubscription] = useState(null);
+  const [selected, setSelected] = useState(null);
+
+  // GET /subscriptions/all paginates but has no search / status / plan / date filters,
+  // so this table is server-paged only. Plan mix and active count come from the dashboard stats.
+  const list = useServerList(getSubscriptions, {});
+  const stats = useAsync(async () => (await getDashboardStats()).data.data, [], { toastError: false });
+  const planSplit = useMemo(() => (stats.data?.planMix || []).filter((p) => p.name && p.value > 0), [stats.data]);
+  const activeCount = planSplit.reduce((n, p) => n + p.value, 0);
 
   const columns = [
-    { 
-      key: 'name', 
-      header: 'Plan Name',
-      render: (value) => <span className="font-semibold text-gray-800">{value}</span>
-    },
-    { 
-      key: 'price', 
-      header: 'Price',
-      render: (value) => <span className="font-medium">₹{value}{value > 0 ? '/mo' : ''}</span>
-    },
-    { key: 'duration', header: 'Duration' },
-    { 
-      key: 'features', 
-      header: 'Features',
-      render: (value) => (
-        <span className="text-sm text-gray-600">{value.length} features</span>
-      )
-    },
-    { 
-      key: 'providers', 
-      header: 'Active Providers',
-      render: (value) => <span className="text-primary-600 font-medium">{value}</span>
-    },
-    { 
-      key: 'status', 
-      header: 'Status',
-      render: (value) => (
-        <span className={`px-2 py-1 text-xs rounded-full ${
-          value === 'active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-        }`}>
-          {value}
-        </span>
-      )
-    },
+    { key: 'provider', header: 'Provider', accessor: providerName, primary: true,
+      render: (s) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium text-ink">{providerName(s)}</p>
+          <p className="truncate text-xs text-ink-3">{s.providerId?.userId?.email || '-'}</p>
+        </div>
+      ) },
+    { key: 'plan', header: 'Plan', accessor: (s) => s.plan },
+    { key: 'duration', header: 'Billing', accessor: (s) => titleCase(s.duration) },
+    { key: 'amount', header: 'Amount', align: 'right', accessor: (s) => s.amount || 0, render: (s) => formatCurrency(s.amount), csv: (s) => s.amount || 0 },
+    { key: 'start', header: 'Started', accessor: (s) => new Date(s.startDate || s.createdAt).getTime(), render: (s) => formatDate(s.startDate || s.createdAt), csv: (s) => formatDate(s.startDate || s.createdAt) },
+    { key: 'end', header: 'Ends', accessor: (s) => (s.endDate ? new Date(s.endDate).getTime() : null), render: (s) => formatDate(s.endDate), csv: (s) => formatDate(s.endDate) },
+    { key: 'status', header: 'Status', accessor: (s) => s.status, render: (s) => <StatusBadge status={s.status} /> },
   ];
 
-  const handleEdit = (subscription) => {
-    setSelectedSubscription(subscription);
-    setIsModalOpen(true);
-  };
-
-  const handleDelete = (subscription) => {
-    if (window.confirm(`Are you sure you want to delete the ${subscription.name} plan?`)) {
-      console.log('Delete subscription:', subscription.id);
-    }
-  };
-
   return (
-    <div className="space-y-6">
-      <div className="flex justify-end">
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-        >
-          <Plus className="w-4 h-4" />
-          Add Plan
-        </button>
+    <div className="space-y-4">
+      <PageHeader title="Subscriptions" description="Provider plans and payment history." />
+
+      <section aria-label="Subscription totals" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label="Subscription payments" value={formatCurrency(list.body?.totalRevenue)} icon={IndianRupee} loading={list.loading && !list.body} hint="All successful payments" />
+        <StatCard label="Active subscriptions" value={activeCount} icon={CreditCard} loading={stats.loading && !stats.data} />
+        <StatCard label="Total records" value={list.total} loading={list.loading && !list.body} />
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-4">
+        <div className="xl:col-span-3">
+          <DataTable
+            caption="Subscriptions"
+            columns={columns}
+            {...list.tableProps}
+            searchable={false}
+            exportName="subscriptions"
+            rowActions={(s) => [{ label: 'View details', icon: Eye, onClick: () => setSelected(s) }]}
+            onRowClick={setSelected}
+            emptyIcon={CreditCard}
+            emptyTitle="No subscriptions"
+            emptyDescription="Provider subscriptions will appear here."
+          />
+        </div>
+        <Card padding="none" className="self-start">
+          <div className="border-b border-line px-4 py-3"><h2 className="text-h3 font-semibold text-ink">Active plan mix</h2></div>
+          <div className="p-4"><DonutChart loading={stats.loading} data={planSplit} /></div>
+        </Card>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {mockSubscriptions.map((plan) => (
-          <div key={plan.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-gray-800">{plan.name}</h3>
-              <span className={`px-2 py-1 text-xs rounded-full ${
-                plan.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-              }`}>
-                {plan.status}
-              </span>
-            </div>
-            <div className="mb-4">
-              <span className="text-3xl font-bold text-gray-800">₹{plan.price}</span>
-              <span className="text-gray-500">/{plan.duration === 'Forever' ? 'lifetime' : 'month'}</span>
-            </div>
-            <ul className="space-y-2 mb-4">
-              {plan.features.slice(0, 3).map((feature, idx) => (
-                <li key={idx} className="text-sm text-gray-600 flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-primary-500 rounded-full"></span>
-                  {feature}
-                </li>
-              ))}
-              {plan.features.length > 3 && (
-                <li className="text-sm text-primary-600">+{plan.features.length - 3} more</li>
-              )}
-            </ul>
-            <div className="flex gap-2 pt-4 border-t">
-              <button
-                onClick={() => handleEdit(plan)}
-                className="flex-1 px-3 py-2 text-sm text-primary-600 border border-primary-600 rounded-lg hover:bg-primary-50"
-              >
-                Edit
-              </button>
-              <button
-                onClick={() => handleDelete(plan)}
-                className="px-3 py-2 text-sm text-red-600 border border-red-600 rounded-lg hover:bg-red-50"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedSubscription(null);
-        }}
-        title="Edit Subscription Plan"
-      >
-        {selectedSubscription && (
-          <form className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Plan Name</label>
-              <input
-                type="text"
-                defaultValue={selectedSubscription.name}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Price (₹)</label>
-                <input
-                  type="number"
-                  defaultValue={selectedSubscription.price}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Duration</label>
-                <select
-                  defaultValue={selectedSubscription.duration}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                >
-                  <option value="Forever">Forever</option>
-                  <option value="Monthly">Monthly</option>
-                  <option value="Yearly">Yearly</option>
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Features (one per line)</label>
-              <textarea
-                defaultValue={selectedSubscription.features.join('\n')}
-                rows={4}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-              <select
-                defaultValue={selectedSubscription.status}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
-            <div className="flex justify-end gap-3 pt-4">
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-              >
-                Save Changes
-              </button>
-            </div>
-          </form>
+      <Modal open={!!selected} onClose={() => setSelected(null)} title={selected ? providerName(selected) : ''} description="Subscription details">
+        {selected && (
+          <dl>
+            <Detail label="Plan">{selected.plan}</Detail>
+            <Detail label="Billing">{titleCase(selected.duration)}</Detail>
+            <Detail label="Amount">{formatCurrency(selected.amount)}</Detail>
+            <Detail label="Status"><StatusBadge status={selected.status} /></Detail>
+            <Detail label="Started">{formatDate(selected.startDate || selected.createdAt)}</Detail>
+            <Detail label="Ends">{formatDate(selected.endDate)}</Detail>
+            <Detail label="Auto renew">{selected.autoRenew ? 'Yes' : 'No'}</Detail>
+            <Detail label="Transaction">{selected.paymentDetails?.transactionId}</Detail>
+          </dl>
         )}
-      </Modal>
-
-      <Modal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        title="Add New Subscription Plan"
-      >
-        <form className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Plan Name</label>
-            <input
-              type="text"
-              placeholder="Enter plan name"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Price (₹)</label>
-              <input
-                type="number"
-                placeholder="0"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Duration</label>
-              <select className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500">
-                <option value="Forever">Forever</option>
-                <option value="Monthly">Monthly</option>
-                <option value="Yearly">Yearly</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Features (one per line)</label>
-            <textarea
-              placeholder="Enter features (one per line)"
-              rows={4}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-          <div className="flex justify-end gap-3 pt-4">
-            <button
-              type="button"
-              onClick={() => setIsAddModalOpen(false)}
-              className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-            >
-              Add Plan
-            </button>
-          </div>
-        </form>
       </Modal>
     </div>
   );

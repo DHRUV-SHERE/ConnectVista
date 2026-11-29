@@ -1,95 +1,127 @@
-import { NavLink } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  Users, 
-  Shield, 
-  Calendar, 
-  DollarSign,
-  Settings,
-  LogOut,
-  ChevronLeft,
-  UserCheck,
-  UserX,
-  ChevronDown,
-  MessageSquare,
-  HeadsetIcon
-} from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { LogOut, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { NAV_GROUPS } from './nav';
+import { cx } from './ui';
+import { useAuth } from '../context/AuthContext';
 
-const menuItems = [
-  { icon: LayoutDashboard, label: 'Dashboard', path: '/admin' },
-  { icon: Users, label: 'Users', path: '/admin/users' },
-  { icon: Shield, label: 'Verification', path: '/admin/verification' },
-  { icon: Calendar, label: 'Bookings', path: '/admin/bookings' },
-  { icon: DollarSign, label: 'Revenue', path: '/admin/revenue' },
-  { icon: MessageSquare, label: 'Contacts', path: '/admin/contacts' },
-  { icon: HeadsetIcon, label: 'Support Requests', path: '/admin/support' },
-  { icon: Settings, label: 'Settings', path: '/admin/settings' },
-];
+/**
+ * Sidebar
+ * desktop (lg+): fixed rail, collapsible (collapsed = icons only)
+ * mobile: off-canvas drawer toggled by `mobileOpen`
+ */
+export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
+  const { logout } = useAuth();
+  const { pathname } = useLocation();
+  const drawer = useRef(null);
 
-export default function Sidebar({ isOpen, toggleSidebar }) {
-  const handleLogout = () => {
-    localStorage.removeItem('adminToken');
-    window.location.href = '/admin/login';
-  };
+  // Close the drawer on navigation
+  useEffect(() => { onCloseMobile(); }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onCloseMobile(); };
+    document.addEventListener('keydown', onKey);
+    drawer.current?.querySelector('a')?.focus();
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileOpen, onCloseMobile]);
+
+  const compact = collapsed && !mobileOpen;
 
   return (
-    <aside 
-      className={`fixed left-0 top-0 h-full bg-slate-900 text-white transition-all duration-300 z-50 flex flex-col ${
-        isOpen ? 'w-64' : 'w-20'
-      }`}
-    >
-      <div className="p-4 flex items-center justify-between border-b border-slate-700 h-20">
-        <div className="flex items-center gap-3">
-          <img 
-            src="/ConnectVistaLogo.png" 
-            alt="Logo" 
-            className="w-10 h-10 object-contain rounded-lg"
-          />
-          {isOpen && (
-            <h1 className="text-xl font-bold text-primary-400">ConnectVista</h1>
+    <>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 bg-ink/50 animate-fade lg:hidden" onClick={onCloseMobile} aria-hidden="true" />
+      )}
+      <aside
+        ref={drawer}
+        id="admin-sidebar"
+        aria-label="Primary"
+        className={cx(
+          'fixed inset-y-0 left-0 z-50 flex flex-col border-r border-line bg-surface',
+          'w-64 transition-[transform,width] duration-300 ease-out-expo',
+          mobileOpen ? 'translate-x-0 shadow-pop' : '-translate-x-full',
+          'lg:translate-x-0 lg:shadow-none',
+          collapsed ? 'lg:w-[4.25rem]' : 'lg:w-60'
+        )}
+      >
+        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-3.5">
+          <img src="/ConnectVistaLogo.png" alt="" width="32" height="32" className="size-8 shrink-0 rounded-md object-contain" />
+          {!compact && (
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="truncate font-display text-base font-semibold tracking-tight text-ink">ConnectVista</p>
+              <p className="text-xs text-ink-3">Admin console</p>
+            </div>
           )}
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close menu"
+            className="ml-auto grid size-8 place-items-center rounded-control text-ink-3 hover:bg-surface-2 hover:text-ink lg:hidden"
+          >
+            <X size={18} />
+          </button>
         </div>
-        <button 
-          onClick={toggleSidebar}
-          className="p-2 hover:bg-slate-800 rounded-lg transition-colors ml-auto"
-        >
-          <ChevronLeft className={`w-5 h-5 transition-transform ${!isOpen ? 'rotate-180' : ''}`} />
-        </button>
-      </div>
 
-      <nav className="flex-1 py-4 overflow-y-auto">
-        <ul className="space-y-1 px-3">
-          {menuItems.map((item) => (
-            <li key={item.path}>
-              <NavLink
-                to={item.path}
-                end={item.path === '/admin'}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-3 rounded-lg transition-colors ${
-                    isActive 
-                      ? 'bg-primary-600 text-white' 
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`
-                }
-              >
-                <item.icon className="w-5 h-5 flex-shrink-0" />
-                {isOpen && <span className="whitespace-nowrap">{item.label}</span>}
-              </NavLink>
-            </li>
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3" aria-label="Main">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="mb-3 last:mb-0">
+              {!compact ? (
+                <p className="px-2.5 pb-1 text-xs font-semibold text-ink-3">{group.label}</p>
+              ) : (
+                <div className="mx-2 mb-1.5 border-t border-line first:hidden" aria-hidden="true" />
+              )}
+              <ul className="space-y-0.5">
+                {group.items.map((item) => (
+                  <li key={item.path}>
+                    <NavLink
+                      to={item.path}
+                      end={item.end}
+                      title={compact ? item.label : undefined}
+                      aria-label={compact ? item.label : undefined}
+                      className={({ isActive }) =>
+                        cx(
+                          'group flex h-9 items-center gap-3 rounded-control px-2.5 text-sm font-medium transition-colors',
+                          compact && 'justify-center',
+                          isActive ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink'
+                        )
+                      }
+                    >
+                      <item.icon size={18} className="shrink-0" aria-hidden="true" />
+                      {!compact && <span className="truncate">{item.label}</span>}
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-        </ul>
-      </nav>
+        </nav>
 
-      <div className="p-4 border-t border-slate-700">
-        <button
-          onClick={handleLogout}
-          className="flex items-center gap-3 px-3 py-3 w-full text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-lg transition-colors"
-        >
-          <LogOut className="w-5 h-5 flex-shrink-0" />
-          {isOpen && <span>Logout</span>}
-        </button>
-      </div>
-    </aside>
+        <div className="shrink-0 space-y-0.5 border-t border-line p-2.5">
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
+            aria-controls="admin-sidebar"
+            title={collapsed ? 'Expand sidebar' : undefined}
+            className={cx('hidden h-9 w-full items-center gap-3 rounded-control px-2.5 text-sm font-medium text-ink-2 hover:bg-surface-2 hover:text-ink lg:flex', collapsed && 'justify-center')}
+          >
+            {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
+            {!collapsed && 'Collapse'}
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            title={compact ? 'Log out' : undefined}
+            aria-label={compact ? 'Log out' : undefined}
+            className={cx('flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-sm font-medium text-ink-2 hover:bg-danger-soft hover:text-danger', compact && 'justify-center')}
+          >
+            <LogOut size={18} aria-hidden="true" />
+            {!compact && 'Log out'}
+          </button>
+        </div>
+      </aside>
+    </>
   );
 }

@@ -1,356 +1,150 @@
-import { useState, useEffect } from 'react';
-import { IndianRupee, TrendingUp, CreditCard, Wallet, Eye, X } from 'lucide-react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { useMemo, useState } from 'react';
+import { IndianRupee, Receipt, Wallet } from 'lucide-react';
+import { Card, EmptyState, PageHeader, Skeleton, StatCard } from '../components/ui';
+import { DonutChart, TrendChart } from '../components/charts';
 import DataTable from '../components/DataTable';
+import DateRange from '../components/DateRange';
+import { EMPTY_RANGE } from '../lib/format';
+import FilterSelect from '../components/FilterSelect';
+import StatusBadge from '../components/StatusBadge';
+import { useAsync } from '../hooks/useData';
 import { getRevenue } from '../services/api';
+import { formatCompact, formatCurrency, formatDate, titleCase } from '../lib/format';
+import { monthName } from '../lib/series';
 
-const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const PERIODS = [
+  { value: '7days', label: 'Last 7 days' },
+  { value: '30days', label: 'Last 30 days' },
+  { value: '6months', label: 'Last 6 months' },
+  { value: '12months', label: 'Last 12 months' },
+];
 
 export default function Revenue() {
-  const [dateRange, setDateRange] = useState('6months');
-  const [loading, setLoading] = useState(true);
-  const [selectedTransaction, setSelectedTransaction] = useState(null);
-  const [revenueData, setRevenueData] = useState({
-    totalRevenue: 0,
-    subscriptionRevenue: 0,
-    monthlyRevenue: [],
-    topProviders: [],
-    recentTransactions: [],
-    planDistribution: []
-  });
+  const [period, setPeriod] = useState('6months');
+  const [type, setType] = useState('all');
+  const [range, setRange] = useState(EMPTY_RANGE);
 
-  useEffect(() => {
-    fetchRevenue();
-  }, [dateRange]);
+  // from/to (when set) override the period on the server; totals, chart and transactions all follow.
+  const custom = !!(range.from || range.to);
+  const res = useAsync(
+    async () => (await getRevenue({ period, from: range.from || undefined, to: range.to || undefined })).data.data,
+    [period, range.from, range.to]
+  );
+  const d = res.data || {};
 
-  const fetchRevenue = async () => {
-    try {
-      setLoading(true);
-      const response = await getRevenue();
-      if (response.data.success) {
-        const data = response.data.data;
-        setRevenueData({
-          totalRevenue: data.totalRevenue || 0,
-          subscriptionRevenue: data.subscriptionRevenue || 0,
-          monthlyRevenue: data.monthlyRevenue || [],
-          topProviders: data.topProviders || [],
-          recentTransactions: data.recentTransactions || [],
-          planDistribution: data.planDistribution || []
-        });
-      }
-    } catch (err) {
-      console.error('Failed to fetch revenue:', err);
-    } finally {
-      setLoading(false);
+  const daily = (d.dailyRevenue || []);
+  const useDaily = daily.length > 1;
+  const series = useMemo(() => {
+    if (useDaily) {
+      return daily.map((r) => ({ label: formatDate(r.date).replace(/,? \d{4}$/, ''), bookings: r.bookings || 0, subscriptions: r.subscriptions || 0 }));
     }
-  };
+    return (d.monthlyRevenue || []).map((m) => ({
+      label: `${monthName(m.month ?? m._id)}${(m.month ?? m._id) === 1 && m.year ? ` ${String(m.year).slice(2)}` : ''}`,
+      bookings: m.bookings || 0,
+      subscriptions: m.subscriptions || 0,
+    }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.monthlyRevenue, d.dailyRevenue]);
 
-  const monthlyData = (revenueData.monthlyRevenue || []).map(m => ({ 
-    month: months[m._id - 1] || 'Unknown', 
-    total: m.total || 0,
-    bookings: m.bookings || 0,
-    subscriptions: m.subscriptions || 0,
-    bookingsCount: m.bookingsCount || 0,
-    subsCount: m.subsCount || 0
-  }));
+  const plans = useMemo(() => (d.planDistribution || []).filter((p) => p.name).map((p) => ({ name: p.name, value: p.value })), [d.planDistribution]);
 
-  const planDistribution = revenueData.planDistribution || [];
-
-  const topProviders = (revenueData.topProviders || []).slice(0, 5).map((p, i) => ({
-    id: i + 1,
-    name: p.businessName || 'N/A',
-    service: p.service || 'N/A',
-    totalRevenue: p.totalEarnings || 0,
-    bookings: p.totalJobsCompleted || 0,
-    plan: 'N/A'
-  }));
-
-  const transactions = (revenueData.recentTransactions || []).map((t, i) => ({
-    id: t.paymentDetails?.transactionId || (t.type === 'booking' ? `BK-${t._id.toString().slice(-6)}` : `TXN-${i}`),
-    provider: t.providerId?.businessName || 'N/A',
-    type: t.type,
-    providerId: t.providerId?._id,
-    providerEmail: t.providerId?.email,
-    providerPhone: t.providerId?.phone,
-    providerCity: t.providerId?.city,
-    plan: t.plan || 'N/A',
-    duration: t.duration || 'N/A',
-    paymentMethod: t.paymentDetails?.method || 'N/A',
-    cardType: t.paymentDetails?.cardType || '',
-    cardLast4: t.paymentDetails?.cardLast4 || '',
-    amount: t.amount || 0,
-    date: t.createdAt ? new Date(t.createdAt).toLocaleDateString() : 'N/A',
-    startDate: t.startDate ? new Date(t.startDate).toLocaleDateString() : 'N/A',
-    endDate: t.endDate ? new Date(t.endDate).toLocaleDateString() : 'N/A',
-    status: t.status || 'active',
-    rawData: t
-  }));
-
-  const totalBookingRevenue = revenueData.totalRevenue || 0;
-  const totalSubscriptionRevenue = revenueData.subscriptionRevenue || 0;
-  const totalRevenue = totalBookingRevenue + totalSubscriptionRevenue;
-  const totalBookingsCount = monthlyData.reduce((acc, item) => acc + (item.bookingsCount || 0), 0);
-  const totalSubsCount = monthlyData.reduce((acc, item) => acc + (item.subsCount || 0), 0);
+  const tx = useMemo(
+    () => (d.recentTransactions || []).filter((t) => type === 'all' || t.type === type),
+    [d.recentTransactions, type]
+  );
 
   const columns = [
-    { key: 'id', header: 'ID' },
-    { 
-      key: 'type', 
-      header: 'Type',
-      render: (value) => (
-        <span className={`px-2 py-1 text-[10px] font-bold uppercase rounded ${
-          value === 'subscription' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'
-        }`}>
-          {value}
-        </span>
-      )
-    },
-    { key: 'provider', header: 'Provider' },
-    { 
-      key: 'plan', 
-      header: 'Plan/Service',
-      render: (value, row) => row.type === 'subscription' ? value : 'Booking'
-    },
-    { 
-      key: 'paymentMethod', 
-      header: 'Payment',
-      render: (value, row) => (
-        <span className="text-sm">
-          {value} {row.cardType ? `(${row.cardType})` : ''}
-        </span>
-      )
-    },
-    { 
-      key: 'amount', 
-      header: 'Amount',
-      render: (value) => <span className="font-medium text-green-600">₹{value}</span>
-    },
-    { key: 'date', header: 'Date' },
-    {
-      key: 'actions',
-      header: 'Actions',
-      render: (_, row) => (
-        <button
-          onClick={() => setSelectedTransaction(row)}
-          className="flex items-center gap-1 px-3 py-1 text-sm text-blue-600 hover:bg-blue-50 rounded-lg transition"
-        >
-          <Eye className="w-4 h-4" />
-          Details
-        </button>
-      )
-    }
+    { key: 'ref', header: 'Reference', primary: true, accessor: (t) => t.paymentDetails?.transactionId || `TX-${String(t._id).slice(-6).toUpperCase()}`,
+      render: (t) => <span className="font-medium text-ink">{t.paymentDetails?.transactionId || `TX-${String(t._id).slice(-6).toUpperCase()}`}</span> },
+    { key: 'type', header: 'Type', accessor: (t) => titleCase(t.type) + (t.plan ? ` - ${t.plan}` : '') },
+    { key: 'provider', header: 'Provider', accessor: (t) => t.providerId?.businessName },
+    { key: 'amount', header: 'Amount', align: 'right', accessor: (t) => t.amount || 0, render: (t) => formatCurrency(t.amount), csv: (t) => t.amount || 0 },
+    { key: 'date', header: 'Date', accessor: (t) => new Date(t.createdAt).getTime(), render: (t) => formatDate(t.createdAt), csv: (t) => formatDate(t.createdAt) },
+    { key: 'status', header: 'Status', accessor: (t) => t.status, render: (t) => <StatusBadge status={t.status} /> },
   ];
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-      </div>
-    );
-  }
+  const total = (d.totalRevenue || 0) + (d.subscriptionRevenue || 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-800">Revenue Dashboard</h2>
-          <p className="text-gray-500">Track revenue from bookings and plan purchases</p>
-        </div>
-        <select
-          value={dateRange}
-          onChange={(e) => setDateRange(e.target.value)}
-          className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-        >
-          <option value="7days">Last 7 days</option>
-          <option value="30days">Last 30 days</option>
-          <option value="6months">Last 6 months</option>
-          <option value="1year">Last year</option>
-        </select>
+    <div className="space-y-4">
+      <PageHeader
+        title="Revenue"
+        description="Booking fees and subscription income."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect label="Period" value={period} onChange={setPeriod} options={PERIODS} />
+            <DateRange value={range} onChange={setRange} label="Custom range (overrides period)" />
+          </div>
+        }
+      />
+
+      <section aria-label="Revenue totals" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label="Total revenue" value={formatCurrency(total)} icon={IndianRupee} loading={res.loading} hint={custom ? 'Custom range' : PERIODS.find((p) => p.value === period)?.label} />
+        <StatCard label="Booking fees" value={formatCurrency(d.totalRevenue)} icon={Receipt} loading={res.loading} hint="Completed, paid bookings" />
+        <StatCard label="Subscriptions" value={formatCurrency(d.subscriptionRevenue)} icon={Wallet} loading={res.loading} />
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card padding="none" className="xl:col-span-2">
+          <div className="border-b border-line px-4 py-3"><h2 className="text-h3 font-semibold text-ink">{useDaily ? 'Daily revenue' : 'Monthly revenue'}</h2></div>
+          <div className="p-4">
+            <TrendChart kind="bar" stacked loading={res.loading} data={series}
+              series={[{ key: 'bookings', name: 'Booking fees' }, { key: 'subscriptions', name: 'Subscriptions' }]}
+              valueFormatter={(v) => `₹${formatCompact(v)}`} />
+          </div>
+        </Card>
+        <Card padding="none">
+          <div className="border-b border-line px-4 py-3"><h2 className="text-h3 font-semibold text-ink">Subscription plans</h2></div>
+          <div className="p-4"><DonutChart loading={res.loading} data={plans} /></div>
+        </Card>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Total Revenue</p>
-              <p className="text-2xl font-bold text-gray-800">₹{totalRevenue.toLocaleString()}</p>
-            </div>
-            <div className="p-3 bg-green-100 rounded-lg">
-              <IndianRupee className="w-6 h-6 text-green-600" />
-            </div>
-          </div>
-          <p className="text-sm text-gray-500 mt-2">Combined Earnings</p>
+      <div className="grid gap-4 xl:grid-cols-3">
+        <div className="xl:col-span-2">
+          <h2 className="mb-2 text-h3 font-semibold text-ink">Recent transactions</h2>
+          <DataTable
+            caption="Recent transactions"
+            columns={columns}
+            data={tx}
+            loading={res.loading}
+            rowKey="_id"
+            searchPlaceholder="Search reference, provider, type"
+            exportName="transactions"
+            initialSort={{ key: 'date', dir: 'desc' }}
+            emptyIcon={Receipt}
+            emptyTitle="No transactions"
+            emptyDescription="No transactions match these filters."
+            filters={
+              <>
+                <FilterSelect label="Transaction type" value={type} onChange={setType}
+                  options={[{ value: 'all', label: 'All types' }, { value: 'booking', label: 'Bookings' }, { value: 'subscription', label: 'Subscriptions' }]} />
+              </>
+            }
+          />
         </div>
 
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Booking Revenue</p>
-              <p className="text-2xl font-bold text-gray-800">₹{totalBookingRevenue.toLocaleString()}</p>
-            </div>
-            <div className="p-3 bg-blue-100 rounded-lg">
-              <Wallet className="w-6 h-6 text-blue-600" />
-            </div>
+        <Card padding="none" className="self-start">
+          <div className="border-b border-line px-4 py-3"><h2 className="text-h3 font-semibold text-ink">Top providers by earnings</h2></div>
+          <div className="p-4">
+            {res.loading ? <Skeleton lines={5} /> : (d.topProviders || []).length === 0 ? (
+              <EmptyState title="No earnings yet" className="py-6" />
+            ) : (
+              <ol className="divide-y divide-line">
+                {d.topProviders.map((p, i) => (
+                  <li key={p._id} className="flex items-center gap-3 py-2.5 text-sm">
+                    <span className="tnum w-5 text-ink-3">{i + 1}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-ink">{p.businessName || p.name || 'Provider'}</p>
+                      <p className="truncate text-xs text-ink-3">{p.userId?.email}</p>
+                    </div>
+                    <span className="tnum font-medium text-ink">{formatCurrency(p.totalEarnings)}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
-          <p className="text-sm text-blue-600 mt-2">From {totalBookingsCount} bookings</p>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Subscription Revenue</p>
-              <p className="text-2xl font-bold text-gray-800">₹{totalSubscriptionRevenue.toLocaleString()}</p>
-            </div>
-            <div className="p-3 bg-purple-100 rounded-lg">
-              <CreditCard className="w-6 h-6 text-purple-600" />
-            </div>
-          </div>
-          <p className="text-sm text-purple-600 mt-2">From {totalSubsCount} plans</p>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Active Subscriptions</p>
-              <p className="text-2xl font-bold text-gray-800">{revenueData.recentTransactions.filter(t => t.type === 'subscription' && t.status === 'active').length}</p>
-            </div>
-            <div className="p-3 bg-orange-100 rounded-lg">
-              <TrendingUp className="w-6 h-6 text-orange-600" />
-            </div>
-          </div>
-          <p className="text-sm text-gray-500 mt-2">Current active plans</p>
-        </div>
+        </Card>
       </div>
-
-      {monthlyData.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <h3 className="text-lg font-semibold text-gray-800 mb-4">Revenue Overview</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={monthlyData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="month" stroke="#9ca3af" fontSize={12} />
-              <YAxis stroke="#9ca3af" fontSize={12} />
-              <Tooltip 
-                contentStyle={{ 
-                  backgroundColor: '#fff', 
-                  border: '1px solid #e5e7eb',
-                  borderRadius: '8px'
-                }}
-              />
-              <Line type="monotone" dataKey="total" stroke="#22c55e" strokeWidth={2} name="Total Revenue" />
-              <Line type="monotone" dataKey="bookings" stroke="#3b82f6" strokeWidth={2} name="Bookings" />
-              <Line type="monotone" dataKey="subscriptions" stroke="#a855f7" strokeWidth={2} name="Subscriptions" />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100">
-        <div className="p-4 border-b border-gray-200">
-          <h3 className="text-lg font-semibold text-gray-800">All Transactions</h3>
-        </div>
-        <DataTable columns={columns} data={transactions} actions={false} />
-      </div>
-
-      {selectedTransaction && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="sticky top-0 bg-white border-b border-gray-200 p-4 flex items-center justify-between">
-              <h3 className="text-xl font-bold text-gray-800">Transaction Details</h3>
-              <button onClick={() => setSelectedTransaction(null)} className="p-2 hover:bg-gray-100 rounded-lg">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 space-y-6">
-              <div>
-                <h4 className="text-sm font-semibold text-gray-500 mb-3">Payment Information</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <p className="text-xs text-gray-500">Transaction ID</p>
-                    <p className="font-medium">{selectedTransaction.id}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">Amount</p>
-                    <p className="font-medium text-green-600">₹{selectedTransaction.amount}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">Payment Method</p>
-                    <p className="font-medium">{selectedTransaction.paymentMethod}</p>
-                  </div>
-                  {selectedTransaction.cardType && (
-                    <div>
-                      <p className="text-xs text-gray-500">Card Details</p>
-                      <p className="font-medium">{selectedTransaction.cardType} •••• {selectedTransaction.cardLast4}</p>
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-xs text-gray-500">Date</p>
-                    <p className="font-medium">{selectedTransaction.date}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">Status</p>
-                    <span className={`inline-block px-2 py-1 text-xs rounded-full ${
-                      selectedTransaction.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                    }`}>
-                      {selectedTransaction.status}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-t pt-4">
-                <h4 className="text-sm font-semibold text-gray-500 mb-3">Subscription Details</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <p className="text-xs text-gray-500">Plan</p>
-                    <p className="font-medium">{selectedTransaction.plan}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">Duration</p>
-                    <p className="font-medium">{selectedTransaction.duration}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">Start Date</p>
-                    <p className="font-medium">{selectedTransaction.startDate}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">End Date</p>
-                    <p className="font-medium">{selectedTransaction.endDate}</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-t pt-4">
-                <h4 className="text-sm font-semibold text-gray-500 mb-3">Provider Information</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <p className="text-xs text-gray-500">Business Name</p>
-                    <p className="font-medium">{selectedTransaction.provider}</p>
-                  </div>
-                  {selectedTransaction.providerEmail && (
-                    <div>
-                      <p className="text-xs text-gray-500">Email</p>
-                      <p className="font-medium">{selectedTransaction.providerEmail}</p>
-                    </div>
-                  )}
-                  {selectedTransaction.providerPhone && (
-                    <div>
-                      <p className="text-xs text-gray-500">Phone</p>
-                      <p className="font-medium">{selectedTransaction.providerPhone}</p>
-                    </div>
-                  )}
-                  {selectedTransaction.providerCity && (
-                    <div>
-                      <p className="text-xs text-gray-500">City</p>
-                      <p className="font-medium">{selectedTransaction.providerCity}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

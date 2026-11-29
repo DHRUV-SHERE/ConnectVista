@@ -1,221 +1,111 @@
-import { useState, useEffect } from 'react';
-import { Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CalendarCheck, Eye } from 'lucide-react';
+import { Modal, PageHeader, StatCard } from '../components/ui';
 import DataTable from '../components/DataTable';
-import Modal from '../components/Modal';
+import DateRange from '../components/DateRange';
+import { EMPTY_RANGE } from '../lib/format';
+import FilterSelect from '../components/FilterSelect';
+import StatusBadge from '../components/StatusBadge';
+import { useServerList } from '../hooks/useServerList';
 import { getBookings } from '../services/api';
+import { formatCurrency, formatDate, formatDateTime, titleCase } from '../lib/format';
+
+const STATUSES = ['pending', 'accepted', 'confirmed', 'in-progress', 'completed', 'cancelled', 'rejected', 'disputed'];
+const PAYMENTS = ['pending', 'paid', 'fully-paid', 'visiting-paid', 'failed', 'refunded'];
+
+const ref = (b) => `BK-${String(b._id).slice(-6).toUpperCase()}`;
+
+function Detail({ label, children }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 border-b border-line py-2 text-sm last:border-0">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-ink">{children ?? '-'}</dd>
+    </div>
+  );
+}
 
 export default function Bookings() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedBooking, setSelectedBooking] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [bookings, setBookings] = useState([]);
+  const [status, setStatus] = useState('all');
+  const [payment, setPayment] = useState('all');
+  const [range, setRange] = useState(EMPTY_RANGE);
+  const [selected, setSelected] = useState(null);
 
-  useEffect(() => {
-    fetchBookings();
-  }, [statusFilter]);
-
-  const fetchBookings = async () => {
-    try {
-      setLoading(true);
-      const response = await getBookings({ 
-        status: statusFilter !== 'all' ? statusFilter : undefined 
-      });
-      if (response.data.success) {
-        setBookings(response.data.data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch bookings:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const filteredBookings = bookings.filter(booking => {
-    const matchesSearch = 
-      (booking._id || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (booking.serviceId?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (booking.seekerId?.name || '').toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesSearch;
+  const list = useServerList(getBookings, {
+    status: status, paymentStatus: payment,
+    from: range.from, to: range.to, dateField: range.from || range.to ? 'bookingDate' : undefined,
   });
+  const data = list.rows;
+
+  const totals = useMemo(() => ({
+    value: data.reduce((s, b) => s + (b.totalPrice || 0), 0),
+    fees: data.reduce((s, b) => s + (b.status === 'completed' ? b.platformFee || 0 : 0), 0),
+    completed: data.filter((b) => b.status === 'completed').length,
+  }), [data]);
 
   const columns = [
-    { 
-      key: 'bookingId', 
-      header: 'Order ID',
-      render: (value, row) => row.bookingId || row._id?.slice(-8).toUpperCase() || 'N/A'
-    },
-    { 
-      key: 'service', 
-      header: 'Service',
-      render: (value, row) => row.serviceId?.name || 'N/A'
-    },
-    { 
-      key: 'seeker', 
-      header: 'Seeker',
-      render: (value, row) => row.seekerId?.name || 'N/A'
-    },
-    { 
-      key: 'provider', 
-      header: 'Provider',
-      render: (value, row) => row.providerId?.businessName || 'N/A'
-    },
-    { 
-      key: 'scheduledDate', 
-      header: 'Date',
-      render: (value) => value ? new Date(value).toLocaleDateString() : 'N/A'
-    },
-    { 
-      key: 'totalPrice', 
-      header: 'Amount',
-      render: (value) => <span className="font-medium">₹{value || 0}</span>
-    },
-    { 
-      key: 'status', 
-      header: 'Status',
-      render: (value) => {
-        const colors = {
-          'Completed': 'bg-green-100 text-green-700',
-          'In Progress': 'bg-blue-100 text-blue-700',
-          'Pending': 'bg-yellow-100 text-yellow-700',
-          'Cancelled': 'bg-red-100 text-red-700',
-        };
-        return (
-          <span className={`px-2 py-1 text-xs rounded-full ${colors[value] || 'bg-gray-100 text-gray-700'}`}>
-            {value || 'pending'}
-          </span>
-        );
-      }
-    },
-    { 
-      key: 'paymentStatus', 
-      header: 'Payment',
-      render: (value) => (
-        <span className={`px-2 py-1 text-xs rounded-full ${
-          value === 'paid' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
-        }`}>
-          {value || 'pending'}
-        </span>
-      )
-    },
+    { key: 'ref', header: 'Booking', accessor: ref, primary: true, render: (b) => <span className="font-medium text-ink">{ref(b)}</span> },
+    { key: 'seeker', header: 'Seeker', accessor: (b) => b.seekerId?.name },
+    { key: 'provider', header: 'Provider', accessor: (b) => b.providerId?.businessName },
+    { key: 'service', header: 'Service', accessor: (b) => b.serviceId?.name },
+    { key: 'date', header: 'Date', accessor: (b) => new Date(b.bookingDate || b.createdAt).getTime(),
+      render: (b) => formatDate(b.bookingDate || b.createdAt), csv: (b) => formatDate(b.bookingDate || b.createdAt) },
+    { key: 'amount', header: 'Amount', align: 'right', accessor: (b) => b.totalPrice || 0, render: (b) => formatCurrency(b.totalPrice), csv: (b) => b.totalPrice || 0 },
+    { key: 'fee', header: 'Platform fee', align: 'right', defaultHidden: true, accessor: (b) => b.platformFee || 0, render: (b) => formatCurrency(b.platformFee), csv: (b) => b.platformFee || 0 },
+    { key: 'payment', header: 'Payment', accessor: (b) => b.paymentStatus, render: (b) => <StatusBadge status={b.paymentStatus} /> },
+    { key: 'status', header: 'Status', accessor: (b) => b.status, render: (b) => <StatusBadge status={b.status} /> },
   ];
 
-  const handleView = (booking) => {
-    setSelectedBooking(booking);
-    setIsModalOpen(true);
-  };
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-        <div className="flex gap-3 w-full">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search bookings..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            />
-          </div>
-          
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-          >
-            <option value="all">All Status</option>
-            <option value="pending">Pending</option>
-            <option value="in_progress">In Progress</option>
-            <option value="completed">Completed</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </div>
-      </div>
+    <div>
+      <PageHeader title="Bookings" description="Every booking across the marketplace." />
 
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-        </div>
-      ) : (
-        <DataTable 
-          columns={columns} 
-          data={filteredBookings}
-          onEdit={handleView}
-          actions={true}
-        />
-      )}
+      <section aria-label="Totals for current filters" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label="Matching bookings" value={list.total} icon={CalendarCheck} loading={list.loading && !data.length} hint="All pages, current filters" />
+        <StatCard label="Gross value" value={formatCurrency(totals.value)} loading={list.loading && !data.length} hint={`Sum of totals on this page (${data.length})`} />
+        <StatCard label="Platform fees" value={formatCurrency(totals.fees)} loading={list.loading && !data.length} hint={`Completed bookings on this page (${totals.completed})`} />
+      </section>
 
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedBooking(null);
-        }}
-        title="Booking Details"
-        size="lg"
-      >
-        {selectedBooking && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-sm text-gray-500">Order ID</p>
-                <p className="font-medium text-gray-800">
-                  {selectedBooking.bookingId || selectedBooking._id?.slice(-8).toUpperCase()}
-                </p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Service</p>
-                <p className="font-medium text-gray-800">{selectedBooking.serviceId?.name || 'N/A'}</p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Service Seeker</p>
-                <p className="font-medium text-gray-800">{selectedBooking.seekerId?.name || 'N/A'}</p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Service Provider</p>
-                <p className="font-medium text-gray-800">{selectedBooking.providerId?.businessName || 'N/A'}</p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Scheduled Date</p>
-                <p className="font-medium text-gray-800">
-                  {selectedBooking.scheduledDate ? new Date(selectedBooking.scheduledDate).toLocaleDateString() : 'N/A'}
-                </p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Amount</p>
-                <p className="font-medium text-gray-800">₹{selectedBooking.totalPrice || 0}</p>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Status</p>
-                <span className={`px-2 py-1 text-xs rounded-full ${
-                  selectedBooking.status === 'Completed' ? 'bg-green-100 text-green-700' :
-                  selectedBooking.status === 'Pending' ? 'bg-yellow-100 text-yellow-700' :
-                  'bg-blue-100 text-blue-700'
-                }`}>
-                  {selectedBooking.status || 'pending'}
-                </span>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">Payment</p>
-                <span className={`px-2 py-1 text-xs rounded-full ${
-                  selectedBooking.paymentStatus === 'paid' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
-                }`}>
-                  {selectedBooking.paymentStatus || 'pending'}
-                </span>
-              </div>
-            </div>
-            <div className="flex justify-end gap-3 pt-4 border-t">
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Close
-              </button>
-            </div>
-          </div>
+      <DataTable
+        caption="Bookings"
+        columns={columns}
+        {...list.tableProps}
+        searchPlaceholder="Search full booking ID, seeker or provider"
+        exportName="bookings"
+        rowActions={(b) => [{ label: 'View details', icon: Eye, onClick: () => setSelected(b) }]}
+        onRowClick={setSelected}
+        emptyIcon={CalendarCheck}
+        emptyTitle="No bookings"
+        emptyDescription="No bookings match these filters."
+        filters={
+          <>
+            <FilterSelect label="Booking status" value={status} onChange={setStatus}
+              options={[{ value: 'all', label: 'All statuses' }, ...STATUSES.map((s) => ({ value: s, label: titleCase(s) }))]} />
+            <FilterSelect label="Payment status" value={payment} onChange={setPayment}
+              options={[{ value: 'all', label: 'All payments' }, ...PAYMENTS.map((s) => ({ value: s, label: titleCase(s) }))]} />
+            <DateRange value={range} onChange={setRange} label="Booking date" />
+          </>
+        }
+      />
+
+      <Modal open={!!selected} onClose={() => setSelected(null)} title={selected ? `Booking ${ref(selected)}` : ''} description={selected ? `Created ${formatDateTime(selected.createdAt)}` : ''}>
+        {selected && (
+          <dl>
+            <Detail label="Booking ID"><span className="select-all font-mono text-xs">{selected._id}</span></Detail>
+            <Detail label="Status"><StatusBadge status={selected.status} /></Detail>
+            <Detail label="Payment"><StatusBadge status={selected.paymentStatus} /></Detail>
+            <Detail label="Seeker">{selected.seekerId?.name}{selected.seekerId?.email ? ` (${selected.seekerId.email})` : ''}</Detail>
+            <Detail label="Provider">{selected.providerId?.businessName}</Detail>
+            <Detail label="Service">{selected.serviceId?.name}</Detail>
+            <Detail label="Scheduled">{formatDate(selected.bookingDate)}{selected.bookingTime ? `, ${selected.bookingTime}` : ''}</Detail>
+            <Detail label="Base price">{formatCurrency(selected.basePrice)}</Detail>
+            <Detail label="Visiting charge">{formatCurrency(selected.visitingCharge)}</Detail>
+            <Detail label="Extra charge">{formatCurrency(selected.extraCharge)}</Detail>
+            <Detail label="Platform fee">{formatCurrency(selected.platformFee)}</Detail>
+            <Detail label="Total"><strong>{formatCurrency(selected.totalPrice)}</strong></Detail>
+            {selected.additionalNote && <Detail label="Note">{selected.additionalNote}</Detail>}
+            {selected.cancellationReason && <Detail label="Cancellation reason">{selected.cancellationReason}</Detail>}
+            {selected.rejectionReason && <Detail label="Rejection reason">{selected.rejectionReason}</Detail>}
+          </dl>
         )}
       </Modal>
     </div>

@@ -1,275 +1,132 @@
-import { useState } from 'react';
-import { Save, Settings, Bell, Shield, CreditCard, Globe } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+import { Moon, RotateCcw, Save, Sun } from 'lucide-react';
+import { Button, Card, Input, PageHeader, Skeleton } from '../components/ui';
+import { useAsync } from '../hooks/useData';
+import { useTheme } from '../context/ThemeContext';
+import { getErrorMessage, getPlatformSettings, updatePlatformSettings } from '../services/api';
+import { formatDateTime } from '../lib/format';
 
-const mockSettings = {
-  general: {
-    siteName: 'ConnectVista',
-    siteEmail: 'support@connectvista.com',
-    currency: 'USD',
-    timezone: 'America/New_York',
-  },
-  notifications: {
-    emailBookings: true,
-    emailPayments: true,
-    emailReviews: true,
-    pushNotifications: false,
-  },
-  payments: {
-    paymentGateway: 'stripe',
-    commissionRate: 10,
-    paymentEmail: 'payments@connectvista.com',
-  },
-  security: {
-    twoFactorAuth: true,
-    sessionTimeout: 30,
-    ipWhitelist: false,
-  },
-};
+const FIELDS = [
+  { key: 'commissionPercentage', label: 'Commission', suffix: '%', min: 0, max: 100, step: 0.1, hint: 'Platform fee charged on each completed booking.' },
+  { key: 'minPayoutAmount', label: 'Minimum payout', suffix: '₹', min: 0, max: 1000000, step: 1, hint: 'Smallest wallet balance a provider can withdraw.' },
+  { key: 'visitingFee', label: 'Visiting fee', suffix: '₹', min: 0, max: 100000, step: 1, hint: 'Default charge for a provider visit.' },
+];
 
-export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState('general');
-  const [settings, setSettings] = useState(mockSettings);
-  const [saved, setSaved] = useState(false);
+function Section({ title, description, children }) {
+  return (
+    <Card padding="none">
+      <div className="border-b border-line px-4 py-3 sm:px-5">
+        <h2 className="text-h3 font-semibold text-ink">{title}</h2>
+        {description && <p className="mt-0.5 text-sm text-ink-2">{description}</p>}
+      </div>
+      <div className="p-4 sm:p-5">{children}</div>
+    </Card>
+  );
+}
 
-  const tabs = [
-    { id: 'general', label: 'General', icon: Settings },
-    { id: 'notifications', label: 'Notifications', icon: Bell },
-    { id: 'payments', label: 'Payments', icon: CreditCard },
-    { id: 'security', label: 'Security', icon: Shield },
-  ];
+export default function Settings() {
+  const { theme, setTheme } = useTheme();
+  const res = useAsync(async () => (await getPlatformSettings()).data.data?.global || {}, []);
+  const [form, setForm] = useState({});
+  const [saved, setSaved] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState({});
 
-  const handleSave = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
+  useEffect(() => {
+    if (res.data) {
+      const next = Object.fromEntries(FIELDS.map((f) => [f.key, String(res.data[f.key] ?? '')]));
+      setForm(next);
+      setSaved(next);
+    }
+  }, [res.data]);
+
+  const dirty = FIELDS.some((f) => form[f.key] !== saved[f.key]);
+
+  const validate = () => {
+    const e = {};
+    FIELDS.forEach((f) => {
+      const v = form[f.key];
+      if (v === '' || Number.isNaN(Number(v))) e[f.key] = 'Enter a number.';
+      else if (Number(v) < f.min || Number(v) > f.max) e[f.key] = `Must be between ${f.min} and ${f.max.toLocaleString('en-IN')}.`;
+    });
+    setErrors(e);
+    return Object.keys(e).length === 0;
   };
 
-  const updateSetting = (category, key, value) => {
-    setSettings(prev => ({
-      ...prev,
-      [category]: {
-        ...prev[category],
-        [key]: value,
-      },
-    }));
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      const payload = Object.fromEntries(FIELDS.filter((f) => form[f.key] !== saved[f.key]).map((f) => [f.key, Number(form[f.key])]));
+      await updatePlatformSettings(payload);
+      setSaved(form);
+      toast.success('Platform settings saved');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-gray-800">Platform Settings</h2>
-        <button
-          onClick={handleSave}
-          className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-        >
-          <Save className="w-4 h-4" />
-          Save Changes
-        </button>
-      </div>
+    <div className="max-w-3xl space-y-4">
+      <PageHeader title="Settings" description="Platform-wide fees and your console preferences." />
 
-      {saved && (
-        <div className="bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded-lg">
-          Settings saved successfully!
-        </div>
-      )}
+      <Section title="Platform fees" description="Applies to new bookings and payouts across the marketplace.">
+        {res.loading ? (
+          <div className="grid gap-4 sm:grid-cols-3">{FIELDS.map((f) => <Skeleton key={f.key} className="h-16" />)}</div>
+        ) : res.error ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
+            {res.error}
+            <Button size="xs" variant="secondary" onClick={res.reload}>Retry</Button>
+          </div>
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {FIELDS.map((f) => (
+                <Input
+                  key={f.key}
+                  label={f.label}
+                  type="number"
+                  inputMode="decimal"
+                  min={f.min}
+                  max={f.max}
+                  step={f.step}
+                  value={form[f.key] ?? ''}
+                  error={errors[f.key]}
+                  hint={f.hint}
+                  onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+                  iconRight={<span className="pr-2 text-sm text-ink-3" aria-hidden="true">{f.suffix}</span>}
+                />
+              ))}
+            </div>
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              <Button type="submit" loading={saving} disabled={!dirty} iconLeft={<Save size={15} />}>Save changes</Button>
+              <Button variant="ghost" disabled={!dirty || saving} onClick={() => { setForm(saved); setErrors({}); }} iconLeft={<RotateCcw size={15} />}>Discard</Button>
+              {res.data?.updatedAt && <span className="text-xs text-ink-3">Last changed {formatDateTime(res.data.updatedAt)}</span>}
+            </div>
+          </form>
+        )}
+      </Section>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="flex border-b border-gray-200">
-          {tabs.map((tab) => (
+      <Section title="Appearance" description="Saved in this browser only.">
+        <div role="radiogroup" aria-label="Theme" className="inline-flex gap-1 rounded-control bg-surface-2 p-1">
+          {[{ id: 'light', label: 'Light', icon: Sun }, { id: 'dark', label: 'Dark', icon: Moon }].map((t) => (
             <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-6 py-4 text-sm font-medium transition-colors ${
-                activeTab === tab.id
-                  ? 'text-primary-600 border-b-2 border-primary-600 bg-primary-50'
-                  : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
-              }`}
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={theme === t.id}
+              onClick={() => setTheme(t.id)}
+              className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${theme === t.id ? 'bg-surface text-ink shadow-xs' : 'text-ink-3 hover:text-ink'}`}
             >
-              <tab.icon className="w-4 h-4" />
-              {tab.label}
+              <t.icon size={15} aria-hidden="true" />{t.label}
             </button>
           ))}
         </div>
-
-        <div className="p-6">
-          {activeTab === 'general' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Site Name</label>
-                  <input
-                    type="text"
-                    value={settings.general.siteName}
-                    onChange={(e) => updateSetting('general', 'siteName', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Support Email</label>
-                  <input
-                    type="email"
-                    value={settings.general.siteEmail}
-                    onChange={(e) => updateSetting('general', 'siteEmail', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Currency</label>
-                  <select
-                    value={settings.general.currency}
-                    onChange={(e) => updateSetting('general', 'currency', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="USD">USD ($)</option>
-                    <option value="EUR">EUR (€)</option>
-                    <option value="GBP">GBP (£)</option>
-                    <option value="INR">INR (₹)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Timezone</label>
-                  <select
-                    value={settings.general.timezone}
-                    onChange={(e) => updateSetting('general', 'timezone', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="America/New_York">Eastern Time (ET)</option>
-                    <option value="America/Chicago">Central Time (CT)</option>
-                    <option value="America/Denver">Mountain Time (MT)</option>
-                    <option value="America/Los_Angeles">Pacific Time (PT)</option>
-                    <option value="Asia/Kolkata">India (IST)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'notifications' && (
-            <div className="space-y-6">
-              <div className="space-y-4">
-                <h4 className="font-medium text-gray-800">Email Notifications</h4>
-                <div className="space-y-3">
-                  <label className="flex items-center justify-between p-3 bg-gray-50 rounded-lg cursor-pointer">
-                    <span className="text-gray-700">Booking confirmations</span>
-                    <input
-                      type="checkbox"
-                      checked={settings.notifications.emailBookings}
-                      onChange={(e) => updateSetting('notifications', 'emailBookings', e.target.checked)}
-                      className="w-5 h-5 text-primary-600 rounded focus:ring-primary-500"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-3 bg-gray-50 rounded-lg cursor-pointer">
-                    <span className="text-gray-700">Payment notifications</span>
-                    <input
-                      type="checkbox"
-                      checked={settings.notifications.emailPayments}
-                      onChange={(e) => updateSetting('notifications', 'emailPayments', e.target.checked)}
-                      className="w-5 h-5 text-primary-600 rounded focus:ring-primary-500"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-3 bg-gray-50 rounded-lg cursor-pointer">
-                    <span className="text-gray-700">New review alerts</span>
-                    <input
-                      type="checkbox"
-                      checked={settings.notifications.emailReviews}
-                      onChange={(e) => updateSetting('notifications', 'emailReviews', e.target.checked)}
-                      className="w-5 h-5 text-primary-600 rounded focus:ring-primary-500"
-                    />
-                  </label>
-                </div>
-              </div>
-              <div className="space-y-4">
-                <h4 className="font-medium text-gray-800">Push Notifications</h4>
-                <label className="flex items-center justify-between p-3 bg-gray-50 rounded-lg cursor-pointer">
-                  <span className="text-gray-700">Enable push notifications</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.notifications.pushNotifications}
-                    onChange={(e) => updateSetting('notifications', 'pushNotifications', e.target.checked)}
-                    className="w-5 h-5 text-primary-600 rounded focus:ring-primary-500"
-                  />
-                </label>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'payments' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Payment Gateway</label>
-                  <select
-                    value={settings.payments.paymentGateway}
-                    onChange={(e) => updateSetting('payments', 'paymentGateway', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="stripe">Stripe</option>
-                    <option value="razorpay">Razorpay</option>
-                    <option value="paypal">PayPal</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Commission Rate (%)</label>
-                  <input
-                    type="number"
-                    value={settings.payments.commissionRate}
-                    onChange={(e) => updateSetting('payments', 'commissionRate', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Payment Email</label>
-                  <input
-                    type="email"
-                    value={settings.payments.paymentEmail}
-                    onChange={(e) => updateSetting('payments', 'paymentEmail', e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'security' && (
-            <div className="space-y-6">
-              <div className="space-y-4">
-                <label className="flex items-center justify-between p-3 bg-gray-50 rounded-lg cursor-pointer">
-                  <div>
-                    <span className="text-gray-700 block">Two-Factor Authentication</span>
-                    <span className="text-sm text-gray-500">Require 2FA for all admin users</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.security.twoFactorAuth}
-                    onChange={(e) => updateSetting('security', 'twoFactorAuth', e.target.checked)}
-                    className="w-5 h-5 text-primary-600 rounded focus:ring-primary-500"
-                  />
-                </label>
-                <label className="flex items-center justify-between p-3 bg-gray-50 rounded-lg cursor-pointer">
-                  <div>
-                    <span className="text-gray-700 block">IP Whitelist</span>
-                    <span className="text-sm text-gray-500">Restrict access to specific IPs</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.security.ipWhitelist}
-                    onChange={(e) => updateSetting('security', 'ipWhitelist', e.target.checked)}
-                    className="w-5 h-5 text-primary-600 rounded focus:ring-primary-500"
-                  />
-                </label>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Session Timeout (minutes)</label>
-                <input
-                  type="number"
-                  value={settings.security.sessionTimeout}
-                  onChange={(e) => updateSetting('security', 'sessionTimeout', e.target.value)}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 max-w-xs"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+      </Section>
     </div>
   );
 }

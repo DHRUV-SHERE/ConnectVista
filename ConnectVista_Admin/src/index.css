@@ -2,24 +2,202 @@
 @tailwind components;
 @tailwind utilities;
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+/* ==========================================================================
+   ConnectVista admin foundation - same token set as the public app
+   (ConnectVista_Frontend/src/index.css), ported to Tailwind v3.
+   Theme: <html data-theme="light|dark">, set before first paint by the inline
+   script in index.html and toggled by ThemeContext.
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src: url('./fonts/bricolage-grotesque-latin-wght-normal.woff2') format('woff2');
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Hanken Grotesk Variable';
+  src: url('./fonts/hanken-grotesk-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
 }
 
 :root {
-  --bg-color: #f9fafb;
-  --card-bg: #ffffff;
-  --border-color: #e5e7eb;
-  --text-color: #111827;
-  --accent-color: #6366f1;
+  color-scheme: light;
+
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-2: #edf1f6;
+  --ink: #0e1a2b;
+  --ink-2: #374559;
+  --ink-3: #566478;
+  --line: #dde4ed;
+  --line-strong: #c2cddb;
+
+  --brand: #1b6fd0;
+  --brand-solid: #1b6fd0;
+  --brand-strong: #1459ab;
+  --brand-soft: #e6f0fb;
+  --brand-ink: #0f4a93;
+  --on-brand: #ffffff;
+  --brand-sky: #6fcdf0;
+
+  --success: #12804a;
+  --success-soft: #e2f5ea;
+  --warning: #9a5a06;
+  --warning-soft: #fcf0d9;
+  --danger: #c0302b;
+  --danger-soft: #fce9e8;
+  --sun: #e9a02e;
+
+  /* Categorical chart palette (validated for both themes, distinct in hue + lightness) */
+  --chart-1: #1b6fd0;
+  --chart-2: #12804a;
+  --chart-3: #c2680a;
+  --chart-4: #7a4fd0;
+  --chart-5: #0d8fa8;
+
+  --shadow-rgb: 14 26 43;
+  --ring: rgb(27 111 208 / 0.45);
+
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --page-gutter: clamp(1rem, 3vw, 1.75rem);
+  --header-h: 3.5rem;
 }
 
-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #08101c;
+  --surface: #0f1a2b;
+  --surface-2: #162338;
+  --ink: #e8eef8;
+  --ink-2: #b4c1d4;
+  --ink-3: #8b9bb2;
+  --line: #213249;
+  --line-strong: #31465f;
+
+  --brand: #6aadf2;
+  --brand-solid: #2767c0;
+  --brand-strong: #3a7fd6;
+  --brand-soft: #14284a;
+  --brand-ink: #a9d0f8;
+  --on-brand: #ffffff;
+
+  --success: #4cc489;
+  --success-soft: #0f2c20;
+  --warning: #eab65a;
+  --warning-soft: #33250c;
+  --danger: #f07b76;
+  --danger-soft: #36161a;
+  --sun: #f0b44a;
+
+  --chart-1: #6aadf2;
+  --chart-2: #4cc489;
+  --chart-3: #eab65a;
+  --chart-4: #b39af0;
+  --chart-5: #5fd0e6;
+
+  --shadow-rgb: 0 0 0;
+  --ring: rgb(106 173 242 / 0.6);
+}
+
+* { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: calc(var(--header-h) + 1rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
+@layer base {
+  body {
+    margin: 0;
+    width: 100%;
+    overflow-x: hidden;
+    font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-size: 0.9375rem;
+    line-height: 1.55;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  h1, h2, h3, h4 {
+    margin: 0;
+    font-family: 'Bricolage Grotesque', 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+    text-wrap: balance;
+  }
+  p { margin: 0; text-wrap: pretty; }
+  ul, ol { margin: 0; padding: 0; list-style: none; }
+  button { font: inherit; }
+  img, svg, video { max-width: 100%; }
+  table { border-collapse: collapse; }
+}
+
+::selection { background: var(--brand-solid); color: var(--on-brand); }
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+:where(input, textarea, select):focus-visible { outline-offset: 0; }
+
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--ink-3); background-clip: content-box; border: 2px solid transparent; }
+
+input, textarea, select { caret-color: var(--brand); }
+input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
+input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--brand-solid); }
+input[type="date"] { color-scheme: inherit; }
+
+@layer utilities {
+  .tnum { font-variant-numeric: tabular-nums; }
+  .skeleton {
+    background-image: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: cv-shimmer 1.6s linear infinite;
+    border-radius: var(--radius-control, 0.5rem);
+  }
+  .rise { animation: cv-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--i, 0) * 50ms); }
+  .sr-only-focusable:not(:focus):not(:focus-within) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+}
+
+@keyframes cv-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes cv-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Only animate theme colour changes on user toggle (class set by ThemeContext), never on load */
+html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after {
+  transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease, fill 220ms ease, stroke 220ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

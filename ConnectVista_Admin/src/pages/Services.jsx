@@ -1,234 +1,182 @@
 import { useState } from 'react';
-import { Search, Plus } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Pencil, Plus, Power, Trash2, Wrench } from 'lucide-react';
+import { Button, Input, Modal, PageHeader, Textarea } from '../components/ui';
 import DataTable from '../components/DataTable';
-import Modal from '../components/Modal';
+import FilterSelect from '../components/FilterSelect';
+import StatusBadge from '../components/StatusBadge';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { useServerList } from '../hooks/useServerList';
+import {
+  createAdminService, deleteAdminService, getAdminServices, getErrorMessage, updateAdminService,
+} from '../services/api';
+import { formatDate } from '../lib/format';
 
-const mockServices = [
-  { id: '1', name: 'Plumbing', description: 'General plumbing services', category: 'Home Maintenance', providers: 45, status: 'active' },
-  { id: '2', name: 'Electrical', description: 'Electrical repairs and installations', category: 'Home Maintenance', providers: 38, status: 'active' },
-  { id: '3', name: 'House Cleaning', description: 'Professional cleaning services', category: 'Cleaning', providers: 32, status: 'active' },
-  { id: '4', name: 'AC Repair', description: 'Air conditioning repair services', category: 'Appliances', providers: 24, status: 'active' },
-  { id: '5', name: 'Painting', description: 'Interior and exterior painting', category: 'Home Improvement', providers: 28, status: 'active' },
-  { id: '6', name: 'Pest Control', description: 'Pest extermination services', category: 'Cleaning', providers: 15, status: 'active' },
-  { id: '7', name: 'Carpentry', description: 'Wood work and furniture repair', category: 'Home Improvement', providers: 18, status: 'inactive' },
-  { id: '8', name: 'Gardening', description: 'Landscaping and garden maintenance', category: 'Outdoor', providers: 12, status: 'active' },
-];
+const EMPTY = { name: '', category: '', description: '', icon: '', isActive: true };
 
-export default function Services() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedService, setSelectedService] = useState(null);
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+const validate = (f) => {
+  const e = {};
+  const name = f.name.trim();
+  const category = f.category.trim();
+  if (name.length < 2 || name.length > 150) e.name = 'Name must be 2-150 characters.';
+  if (category.length < 2 || category.length > 100) e.category = 'Category must be 2-100 characters.';
+  if (f.description.length > 500) e.description = 'Description can be at most 500 characters.';
+  if (f.icon.length > 200) e.icon = 'Icon can be at most 200 characters.';
+  return e;
+};
 
-  const categories = [...new Set(mockServices.map(s => s.category))];
+function ServiceForm({ service, onClose, onSaved }) {
+  const editing = !!service;
+  const [form, setForm] = useState(() => (service ? {
+    name: service.name || '', category: service.category || '', description: service.description || '',
+    icon: service.icon || '', isActive: service.isActive !== false,
+  } : EMPTY));
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
 
-  const filteredServices = mockServices.filter(service => {
-    const matchesSearch = service.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = categoryFilter === 'all' || service.category === categoryFilter;
-    return matchesSearch && matchesCategory;
-  });
-
-  const columns = [
-    { 
-      key: 'name', 
-      header: 'Service Name',
-      render: (value) => (
-        <span className="font-medium text-gray-800">{value}</span>
-      )
-    },
-    { key: 'description', header: 'Description' },
-    { key: 'category', header: 'Category' },
-    { 
-      key: 'providers', 
-      header: 'Providers',
-      render: (value) => (
-        <span className="text-primary-600 font-medium">{value}</span>
-      )
-    },
-    { 
-      key: 'status', 
-      header: 'Status',
-      render: (value) => (
-        <span className={`px-2 py-1 text-xs rounded-full ${
-          value === 'active' 
-            ? 'bg-green-100 text-green-700' 
-            : 'bg-red-100 text-red-700'
-        }`}>
-          {value}
-        </span>
-      )
-    },
-  ];
-
-  const handleEdit = (service) => {
-    setSelectedService(service);
-    setIsModalOpen(true);
-  };
-
-  const handleDelete = (service) => {
-    if (window.confirm(`Are you sure you want to delete ${service.name}?`)) {
-      console.log('Delete service:', service.id);
+  const submit = async (e) => {
+    e.preventDefault();
+    const found = validate(form);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    const payload = {
+      name: form.name.trim(),
+      category: form.category.trim(),
+      description: form.description.trim(),
+      isActive: form.isActive,
+      ...(form.icon.trim() ? { icon: form.icon.trim() } : {}),
+    };
+    setSaving(true);
+    try {
+      if (editing) await updateAdminService(service._id, payload);
+      else await createAdminService(payload);
+      toast.success(editing ? 'Service updated' : 'Service created');
+      onSaved();
+    } catch (err) {
+      if (err?.response?.status === 409) setErrors({ name: 'A service with this name already exists.' });
+      else toast.error(getErrorMessage(err));
+      setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className sm:flex-row gap-4 items-start sm:items="flex flex-col-center justify-between">
-        <div className="flex flex-col sm:flex-row gap-3 w-full">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search services..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            />
-          </div>
-          
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-          >
-            <option value="all">All Categories</option>
-            {categories.map(cat => (
-              <option key={cat} value={cat}>{cat}</option>
-            ))}
-          </select>
-        </div>
+    <Modal
+      open
+      onClose={saving ? undefined : onClose}
+      dismissible={!saving}
+      title={editing ? 'Edit service' : 'Add service'}
+      description="Active services appear in the public catalog that providers and seekers see."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" form="service-form" loading={saving}>{editing ? 'Save changes' : 'Create service'}</Button>
+        </>
+      }
+    >
+      <form id="service-form" onSubmit={submit} noValidate className="space-y-4">
+        <Input label="Name" required value={form.name} onChange={set('name')} error={errors.name} maxLength={150} autoComplete="off" />
+        <Input label="Category" required value={form.category} onChange={set('category')} error={errors.category} maxLength={100} autoComplete="off"
+          hint="Free text. A new name creates a new category." />
+        <Textarea label="Description" rows={3} value={form.description} onChange={set('description')} error={errors.description} maxLength={500} />
+        <Input label="Icon" value={form.icon} onChange={set('icon')} error={errors.icon} maxLength={200} hint="Optional icon name or URL." />
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+          <input type="checkbox" className="size-4" checked={form.isActive} onChange={set('isActive')} />
+          Active (visible in the catalog)
+        </label>
+      </form>
+    </Modal>
+  );
+}
 
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-        >
-          <Plus className="w-4 h-4" />
-          Add Service
-        </button>
-      </div>
+export default function Services() {
+  const [active, setActive] = useState('all');
+  const [form, setForm] = useState(null); // null | { service? }
+  const [removing, setRemoving] = useState(null);
 
-      <DataTable 
-        columns={columns} 
-        data={filteredServices}
-        onEdit={handleEdit}
-        onDelete={handleDelete}
+  const list = useServerList(getAdminServices, { isActive: active });
+
+  const toggle = async (s) => {
+    try {
+      await updateAdminService(s._id, { isActive: s.isActive === false });
+      toast.success(`${s.name} ${s.isActive === false ? 'activated' : 'deactivated'}`);
+      list.reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
+  const remove = async (s) => {
+    try {
+      const res = await deleteAdminService(s._id);
+      const d = res.data?.data || {};
+      toast.success(d.softDeleted
+        ? `${s.name} is used by ${d.providersUsing} provider${d.providersUsing === 1 ? '' : 's'}, so it was deactivated instead of deleted`
+        : `${s.name} deleted`);
+      list.reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+    setRemoving(null);
+  };
+
+  const columns = [
+    { key: 'name', header: 'Service', primary: true, render: (s) => <span className="font-medium text-ink">{s.name}</span> },
+    { key: 'category', header: 'Category' },
+    { key: 'description', header: 'Description', className: 'max-w-md truncate', hideOnMobile: true },
+    { key: 'created', header: 'Added', defaultHidden: true, accessor: (s) => formatDate(s.createdAt) },
+    { key: 'status', header: 'Status', accessor: (s) => (s.isActive === false ? 'Inactive' : 'Active'),
+      render: (s) => <StatusBadge status={s.isActive === false ? 'inactive' : 'active'} /> },
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        title="Services"
+        description="Manage the service catalog. Services in use by providers are deactivated instead of deleted."
+        actions={<Button iconLeft={<Plus size={16} />} onClick={() => setForm({})}>Add service</Button>}
+      />
+      <DataTable
+        caption="Service catalog"
+        columns={columns}
+        {...list.tableProps}
+        rowKey="_id"
+        searchPlaceholder="Search name or description"
+        exportName="services"
+        onRowClick={(s) => setForm({ service: s })}
+        rowActions={(s) => [
+          { label: 'Edit', icon: Pencil, onClick: () => setForm({ service: s }) },
+          { label: s.isActive === false ? 'Activate' : 'Deactivate', icon: Power, onClick: () => toggle(s) },
+          { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setRemoving(s) },
+        ]}
+        emptyIcon={Wrench}
+        emptyTitle="No services"
+        emptyDescription="Add a service to make it available in the catalog."
+        emptyAction={<Button size="sm" iconLeft={<Plus size={15} />} onClick={() => setForm({})}>Add service</Button>}
+        filters={
+          <FilterSelect label="Status" value={active} onChange={setActive}
+            options={[{ value: 'all', label: 'All services' }, { value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }]} />
+        }
       />
 
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedService(null);
-        }}
-        title="Edit Service"
-      >
-        {selectedService && (
-          <form className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Service Name</label>
-              <input
-                type="text"
-                defaultValue={selectedService.name}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-              <textarea
-                defaultValue={selectedService.description}
-                rows={3}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
-              <select
-                defaultValue={selectedService.category}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                {categories.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-              <select
-                defaultValue={selectedService.status}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
-            <div className="flex justify-end gap-3 pt-4">
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-              >
-                Save Changes
-              </button>
-            </div>
-          </form>
-        )}
-      </Modal>
+      {form && (
+        <ServiceForm
+          key={form.service?._id || 'new'}
+          service={form.service}
+          onClose={() => setForm(null)}
+          onSaved={() => { setForm(null); list.reload(); }}
+        />
+      )}
 
-      <Modal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        title="Add New Service"
-      >
-        <form className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Service Name</label>
-            <input
-              type="text"
-              placeholder="Enter service name"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-            <textarea
-              placeholder="Enter description"
-              rows={3}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
-            <select className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500">
-              <option value="">Select category</option>
-              {categories.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
-          </div>
-          <div className="flex justify-end gap-3 pt-4">
-            <button
-              type="button"
-              onClick={() => setIsAddModalOpen(false)}
-              className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-            >
-              Add Service
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        tone="danger"
+        title={removing ? `Delete ${removing.name}?` : ''}
+        description="If any provider offers this service it is deactivated (hidden from the catalog) instead of deleted. Otherwise it is removed permanently."
+        confirmLabel="Delete"
+        onConfirm={() => remove(removing)}
+      />
     </div>
   );
 }

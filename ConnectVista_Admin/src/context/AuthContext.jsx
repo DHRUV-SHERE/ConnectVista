@@ -1,8 +1,10 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { TOKEN_KEY, UNAUTHORIZED_EVENT } from '../services/api';
 
 const AuthContext = createContext(null);
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -17,25 +19,32 @@ export const AuthProvider = ({ children }) => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const token = localStorage.getItem('adminToken');
-    setIsAuthenticated(!!token);
+    setIsAuthenticated(!!localStorage.getItem(TOKEN_KEY));
     setLoading(false);
   }, []);
 
-  const login = (token) => {
-    localStorage.setItem('adminToken', token);
-    setIsAuthenticated(true);
-  };
+  // The shared axios instance fires this on any 401 (expired / revoked token)
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setIsAuthenticated(false);
+      navigate('/admin/login', { replace: true });
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [navigate]);
 
-  const logout = () => {
-    localStorage.removeItem('adminToken');
+  const login = useCallback((token) => {
+    localStorage.setItem(TOKEN_KEY, token);
+    setIsAuthenticated(true);
+  }, []);
+
+  const logout = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
     setIsAuthenticated(false);
     navigate('/admin/login');
-  };
+  }, [navigate]);
 
-  return (
-    <AuthContext.Provider value={{ isAuthenticated, loading, login, logout }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  const value = useMemo(() => ({ isAuthenticated, loading, login, logout }), [isAuthenticated, loading, login, logout]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
