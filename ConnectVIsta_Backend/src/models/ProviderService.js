@@ -32,6 +32,9 @@ const providerServiceSchema = new mongoose.Schema({
   }],
 
   customService: {
+    name: { type: String, trim: true, maxlength: 100 },
+    reviewNote: { type: String, trim: true, maxlength: 500 },
+    reviewedAt: Date,
     status: {
       type: String,
       enum: ['pending', 'approved', 'rejected'],

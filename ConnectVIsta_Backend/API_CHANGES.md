@@ -282,6 +282,17 @@ Events written for every active admin: new provider verification upload, new sup
 - `GET /admin/payments/refund-required?status=open|processing|failed|refunded|all&from&to&page&limit` -> `{ success, data:[Payment + userId{email,phone}], pagination }`. Default `open` = flagged and not yet refunded.
 - `POST /admin/payments/:id/refund` body `{ note? }` -> calls Razorpay `payments.refund` for the full amount. Idempotent: already refunded -> `200 { data:{ alreadyRefunded:true } }`; concurrent call -> `409`; payment not flagged -> `400`; gateway error -> `502` (status `failed`, retry allowed; a retry first checks Razorpay for an already-processed refund). On success `Payment.refundStatus='refunded'`, `refundRequired=false`, and a refunded booking gets `paymentStatus:'refunded'`, `visitingPaidAmount:0`. Response `{ success, message, data:{ payment, refundId, alreadyRefunded } }`.
 
+### Invoice / payment / payout views (round 3)
+- `GET /invoices/:id` (seeker or provider owner; anyone else `404`, bad id `400`) -> `{ success, data }` = the invoice (`providerId`/`seekerId` populated with name/contact) plus:
+  `breakdown { items, serviceCharge, visitingCharge, visitingPaid, extraCharge (booking urgent surcharge, informational, not billed), discount (always 0, no discount model), subTotal, grandTotal, amountDue, payable, platformFee*, netEarnings* }` (`*` provider/admin only; stripped for the seeker),
+  `booking { _id, serviceName, bookingDate, bookingTime, status, paymentStatus, serviceAddress, priority }`, `payments[]` (booking + invoice payments; seekers only see their own; gateway ids only for admin), `refund { required, status }`, `timeline[{ at, label }]`.
+- `GET /admin/invoices?status&method&providerId&search(invoice no.)&from&to&page&limit` -> `{ data, summary { gross, platformFees }, pagination }`; `GET /admin/invoices/:id` -> same shape as above (admin audience, includes gateway ids).
+- `GET /admin/payments?type&status&refund=required|refunded&search(razorpay id)&from&to&page&limit` -> `{ data, summary { captured }, pagination }` (signature never returned); `GET /admin/payments/:id`.
+- `GET /wallet/payouts` (provider) -> own payout requests, newest first (latest 50), bank number masked to `accountLast4`. Statuses: `pending` (requested), `processing` (approved), `completed` (paid, has `transactionReference`), `failed` (rejected, `remarks` = reason, funds returned).
+- `GET /admin/payouts/:id` -> payout (bank snapshot) + provider wallet (`walletBalance`, `pendingEarnings`, `totalEarnings`) + last payout ledger rows.
+- Notifications: a payout request notifies all admins (`category:'admin'`, `actionUrl:/admin/payouts`) and confirms to the provider; a payment flagged `refundRequired` notifies admins and the payer; an admin refund notifies the payer. (Provider payout status changes were already notified.)
+- Admin app: new Payments (invoices / payments / refunds tabs, refund action) and Payouts (queue, detail, approve / mark paid with bank reference / reject with reason) pages.
+
 ### Provider payouts
 - `POST /wallet/request-payout`: reserves exactly the amount read (`$inc`), then creates the PayoutRequest + ledger row; any failure restores the funds and removes partial records.
 - `GET /admin/payouts?status=pending|processing|completed|failed&providerId&from&to&page&limit` -> `{ success, data:[PayoutRequest + providerId{name,businessName}], summary:{ <status>:{count,amount} }, pagination }`.
@@ -300,6 +311,63 @@ Events written for every active admin: new provider verification upload, new sup
 - `POST /ai/chat`: still anonymous, plus a per-IP **daily** cap (429 `Daily AI assistant limit reached...`).
 
 ---------------------------------------------------------------------------------------------------
+
+## 11. Completeness sweep: account self-service, time off, reports, support, audit log
+All additive. Errors keep the `{ success:false, message, errors? }` shape.
+
+### Account (seeker + provider, any authenticated user)
+| Method / path | Body / notes |
+|---|---|
+| `PUT /settings/profile` | `{ name?, phone?, businessName?, businessLocation? }` (>=1 field). Phone is stored on the User; the rest on the role profile. Was a 404 that the provider Settings page called. |
+| `PUT /settings/password` | same body/response as `PUT /auth/change-password` (alias; returns a fresh `accessToken`, other sessions revoked). |
+| `PUT /settings/email` | `{ email, password }`; 400 wrong password, 409 e-mail in use. Sets `isEmailVerified=false`. |
+| `GET /settings/download-data` | `{ success, data:{ exportedAt, account, profile, bookings, reviews, favourites/services/schedule, notifications, supportRequests, reports } }` (own data only, no secrets). Rate limited. |
+| `DELETE /settings/account` | `{ password }`. Soft delete: User deactivated + e-mail/phone anonymised, sessions revoked, provider unlisted (`isVerified=false`). 409 while bookings are open (`pending/accepted/confirmed/in-progress`) or a provider still has wallet / pending earnings; 403 for admins. |
+| `GET /auth/sessions` | `{ data:[{ id, device (user-agent), ip, createdAt, current }] }` (rotated-out tokens are not listed; `current` needs the refresh cookie). |
+| `DELETE /auth/sessions/:id` | Signs one device out (404 if not yours). |
+| `GET /settings` (changed) | `billing.currentPlan` is now `{ plan, amount, duration, endDate }` from the active Subscription (was always null) and `billing.recentInvoices` lists the last 5 subscriptions `{ plan, amount, status, createdAt }`. |
+| `GET /auth/profile` (changed) | `user` now includes `phone`; `user.name` falls back to the profile name. |
+
+### Seeker saved addresses (seeker)
+`GET /seeker/addresses`, `POST /seeker/addresses` (`{ label?, street, city, state, pinCode, isDefault? }`, max 10, first is default), `PUT /seeker/addresses/:id` (partial; `isDefault:true` moves the default), `DELETE /seeker/addresses/:id`. Every call returns the full list in `data`.
+
+### Provider time off (holiday / leave calendar)
+- `GET /profile/provider/time-off` -> `{ data:[{ date:'YYYY-MM-DD', reason? }] }` (upcoming only).
+- `PUT /profile/provider/time-off` body `{ days:[{ date, reason? }] }` replaces the list (max 120, past/duplicate days dropped). Response also has `conflicts` = existing active bookings on those days (they are not cancelled).
+- Enforced in booking create / reschedule: 400 `Provider is on leave on this date (reason)`. `ProviderSchedule.isAvailable=false` now also blocks new bookings (`Provider is not accepting bookings right now`); before it only hid the provider from the "available today" filter.
+- `GET /seeker/providers/:id` -> `data.schedule.timeOff: ['YYYY-MM-DD', ...]` (upcoming) so the booking UI can grey out dates.
+
+### Reports / complaints (seeker, provider)
+- `POST /reports` `{ targetType:'review'|'booking'|'provider'|'seeker', targetId, reason, details? }`; reasons `inappropriate|fake|abusive|spam|no-show|overcharge|poor-service|safety|other`. Rules: review = only the reviewed provider; booking = either party of that booking; provider = a seeker who has booked them; seeker = a provider who has served them. 409 if the caller already has an open report on the item. Reporting a review also flags it (`isFlagged`) in the admin review queue. Admins get a notification (`/reports`).
+- `GET /reports/mine` (paginated).
+- Admin: `GET /admin/reports?status&targetType&search&from&to&page&limit` -> `{ data, pagination, counts:{open,resolved,dismissed} }`; `PATCH /admin/reports/:id` `{ status?, adminNote?, hideReview? }` (hideReview hides the review and recalculates the rating). The reporter is notified of the outcome.
+- `GET /admin/stats/dashboard` -> `counts.openReports`; `GET /admin/notifications` -> `pending.reports` (and `pending.total` includes it).
+
+### Support tickets for seekers
+`POST /support`, `GET /support/my-requests`, `GET /support/my-requests/:id` now accept role `seeker` as well as `provider`. Ticket fields added: `requesterUserId`, `requesterRole` (`seeker|provider`), `requesterName`; `providerId` is optional. Admin list populates `requesterUserId.email` and `?search=` also matches `requesterName`.
+- `DELETE /support/my-requests/:id` (new): requester withdraws a ticket (409 while `in-progress`).
+- `PATCH /support/:id` (admin) now notifies the requester when the status changes or admin notes are added (action url `/user/support` or `/service-provider/support-requests`).
+
+### Admin audit log
+Every successful state-changing `/admin/*` request (POST/PUT/PATCH/DELETE) is recorded. `GET /admin/audit-logs?method&search&from&to&page&limit` -> `{ data:[{ adminId, adminEmail, method, path, action, targetId, statusCode, summary, ip, createdAt }], pagination }`. Secret-looking body keys are dropped; entries expire after one year.
+
+### Admin moderation visibility
+- Hiding/restoring a review (`/admin/reviews/:id/hide|unhide|DELETE`) notifies the review author and the provider.
+- Re-activating a user (`PATCH /admin/users/:id/status {isActive:true}`) sends the user an "Account reactivated" notification.
+- `GET /subscriptions/all` (admin) now supports `status`, `plan`, `duration`, `search` (provider name), `from`, `to` and returns `counts:{active,cancelled,expired}`.
+
+### Custom ("Other") services requested by providers
+- `POST /service-catalog/provider/service` with `categoryKey:'other'` now requires `customServiceName` (400 otherwise; before, the name was silently dropped), stores it in `customService.name` (status `pending`) and notifies admins.
+- Admin: `GET /admin/service-requests?status=pending|approved|rejected&search&from&to&page&limit` -> `{ data:[ProviderService + providerId{businessName,userId{email,phone}}], pagination, counts:{pending,approved,rejected} }`; `PATCH /admin/service-requests/:id` `{ status:'approved'|'rejected', note? }`. Approval adds the name to the catalog (category `other`, catalog cache refreshed). The provider is notified either way. `ProviderService.customService` gained `name`, `reviewNote`, `reviewedAt`.
+
+### Admin announcements
+`POST /admin/broadcast` `{ audience:'all'|'seekers'|'providers', title (3-100), message (3-500), actionUrl? ('/path') }` -> `{ data:{ sent, audience } }`. In-app notification (category `system`, always delivered) to every active user of the audience.
+
+### Other fixes
+- `DELETE /verification/document/:documentId` (provider) was implemented but never routed (the verification page's delete button 404'd). Now routed; a Cloudinary failure no longer blocks the delete.
+- Favourites are keyed by the ServiceSeeker id (as the schema declares). Legacy rows keyed by the User id are migrated the first time that seeker calls any `/favorites` endpoint.
+- `POST /bookings` for a user with no seeker profile created an invalid profile (missing gender / empty required address -> 500). It now creates `gender:'other'` with placeholder address, like `/auth/profile`.
+- `GET /ai/status` (public) -> `{ data:{ available:boolean } }` (true when `GEMINI_API_KEY` is set) so the UI can hide AI features instead of hitting a 503.
 
 ## New indexes (created automatically when `AUTO_INDEX=true`; otherwise run `syncIndexes`)
 Booking `{providerId,bookingDate:-1}`, `{seekerId,bookingDate:-1}`, `{providerId,seekerId}`, `{status,createdAt:-1}`;

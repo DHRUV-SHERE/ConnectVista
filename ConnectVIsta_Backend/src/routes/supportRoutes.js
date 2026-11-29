@@ -5,9 +5,10 @@ const auth = require('../middleware/auth');
 const { validate, validateParams, schemas } = require('../middleware/validate');
 
 // Provider routes
-router.post('/', auth(['provider']), validate(schemas.supportCreate), supportController.createSupportRequest);
-router.get('/my-requests', auth(['provider']), supportController.getProviderSupportRequests);
-router.get('/my-requests/:id', validateParams(['id']), auth(['provider']), supportController.getSupportRequestById);
+router.post('/', auth(['provider', 'seeker']), validate(schemas.supportCreate), supportController.createSupportRequest);
+router.get('/my-requests', auth(['provider', 'seeker']), supportController.getProviderSupportRequests);
+router.delete('/my-requests/:id', validateParams(['id']), auth(['provider', 'seeker']), supportController.deleteMyRequest);
+router.get('/my-requests/:id', validateParams(['id']), auth(['provider', 'seeker']), supportController.getSupportRequestById);
 
 // Admin routes
 router.get('/stats', auth(['admin']), supportController.getSupportStats);

@@ -10,6 +10,7 @@ const logger = require('../utils/logger');
 const socketManager = require('../utils/socketManager');
 const { isOriginAllowed } = require('../middleware/security');
 const registerChatSocket = require('./chatSocket');
+const { markDeliveredOnConnect } = require('../services/chatService');
 
 // Socket authentication: valid, unexpired JWT of an existing, active user
 const socketAuth = async (socket, next) => {
@@ -36,6 +37,10 @@ const createSocketServer = (httpServer) => {
       credentials: true,
       methods: ['GET', 'POST']
     },
+    // Vercel -> Render: websocket first, long-polling as fallback for proxies/networks that block upgrades
+    transports: ['websocket', 'polling'],
+    // The CORS option only covers long-polling; also refuse websocket upgrades from foreign browser origins
+    allowRequest: (req, cb) => cb(null, isOriginAllowed(req.headers.origin)),
     maxHttpBufferSize: 1e5, // 100KB
     pingInterval: 25000,
     pingTimeout: 20000
@@ -47,6 +52,7 @@ const createSocketServer = (httpServer) => {
   io.on('connection', (socket) => {
     socketManager.addUserSocket(socket.user._id, socket.id);
     registerChatSocket(socket);
+    markDeliveredOnConnect(String(socket.user._id));
     socket.on('disconnect', () => socketManager.removeUserSocket(socket.id));
     socket.on('error', (error) => logger.warn('Socket error', { error: error && error.message }));
   });

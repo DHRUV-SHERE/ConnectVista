@@ -3,6 +3,7 @@ const catalogService = require('../services/catalogService');
 const serviceCatalog = { get serviceCategories() { return catalogService.getCatalog().serviceCategories; } };
 const ProviderService = require('../models/ProviderService');
 const ServiceProvider = require('../models/ServiceProvider');
+const { notifyAdmins } = require('../services/notificationService');
 
 // Get categories from JSON catalog
 const getCategories = async (req, res) => {
@@ -112,6 +113,11 @@ const saveProviderService = async (req, res) => {
       });
     }
 
+    const customName = categoryKey === 'other' ? String(customServiceName || '').trim().slice(0, 100) : '';
+    if (categoryKey === 'other' && !customName) {
+      return res.status(400).json({ success: false, message: 'Enter the name of your service' });
+    }
+
     // Remove existing service
     await ProviderService.deleteOne({ providerId: provider._id });
 
@@ -130,6 +136,7 @@ const saveProviderService = async (req, res) => {
       },
       subServices,
       customService: {
+        ...(customName ? { name: customName } : {}),
         status: categoryKey === 'other' ? 'pending' : 'approved'
       },
       minPrice: minPrice || provider.startingPrice || 50,
@@ -139,6 +146,17 @@ const saveProviderService = async (req, res) => {
     };
 
     const newService = await ProviderService.create(serviceData);
+
+    if (categoryKey === 'other') {
+      // admins review custom services (GET /api/admin/service-requests)
+      notifyAdmins({
+        title: 'New custom service request',
+        message: `${provider.businessName || 'A provider'} asked to list "${customName}"`,
+        type: 'info',
+        actionUrl: '/admin/service-requests',
+        metadata: { kind: 'service-request', providerServiceId: newService._id }
+      });
+    }
 
     res.json({
       success: true,

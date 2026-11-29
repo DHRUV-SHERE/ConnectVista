@@ -38,6 +38,7 @@ const userSchema = new mongoose.Schema({
   lastLogin: {
     type: Date
   },
+  deletedAt: { type: Date },
   // Bumped on "logout all devices": access tokens carry the version they were issued under
   tokenVersion: {
     type: Number,

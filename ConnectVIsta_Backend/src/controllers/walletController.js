@@ -4,6 +4,7 @@ const PayoutRequest = require('../models/PayoutRequest');
 const GlobalSettings = require('../models/GlobalSettings');
 const paymentService = require('../services/paymentService');
 const logger = require('../utils/logger');
+const { createNotification, notifyAdmins } = require('../services/notificationService');
 
 // Get wallet balance and transactions
 exports.getWalletDetails = async (req, res) => {
@@ -192,6 +193,24 @@ exports.requestPayout = async (req, res) => {
       throw err;
     }
 
+    // Visible to admins (queue + bell) and confirmed to the provider; never throws
+    await notifyAdmins({
+      title: 'New payout request',
+      message: `${provider.businessName || provider.name || 'A provider'} requested a payout of Rs ${amount}.`,
+      type: 'info',
+      actionUrl: '/admin/payouts',
+      metadata: { kind: 'payout_requested', payoutId: payout._id }
+    });
+    await createNotification({
+      userId: req.user.id,
+      title: 'Payout requested',
+      message: `Your payout request of Rs ${amount} was submitted. You will be notified when it is processed.`,
+      category: 'payment',
+      type: 'info',
+      actionUrl: '/service-provider/wallet',
+      metadata: { kind: 'payout_requested', payoutId: payout._id }
+    });
+
     res.status(200).json({
       success: true,
       message: 'Payout request submitted successfully',
@@ -199,6 +218,31 @@ exports.requestPayout = async (req, res) => {
     });
   } catch (error) {
     logger.error('Wallet controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// The provider's own payout requests (newest first, latest 50)
+exports.listMyPayouts = async (req, res) => {
+  try {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean();
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider not found' });
+    }
+    const payouts = await PayoutRequest.find({ providerId: provider._id })
+      .select('amount status bankDetails.bankName bankDetails.accountNumber payoutDate transactionReference remarks processedAt createdAt')
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+    const data = payouts.map((p) => ({
+      ...p,
+      bankDetails: p.bankDetails
+        ? { bankName: p.bankDetails.bankName, accountLast4: String(p.bankDetails.accountNumber || '').slice(-4) }
+        : undefined
+    }));
+    res.json({ success: true, data });
+  } catch (error) {
+    logger.error('List payouts error', { error: error.message });
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };

@@ -1,7 +1,6 @@
 const logger = require('../utils/logger');
-const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
-const socketManager = require('../utils/socketManager');
+const { getCategoryCounts: countsFor, emitCounts } = require('../services/notificationService');
 
 /**
  * Get user's notifications
@@ -10,7 +9,9 @@ const socketManager = require('../utils/socketManager');
  */
 const getNotifications = async (req, res) => {
   try {
-    const { page = 1, limit = 20, category, isRead } = req.query;
+    const { category, isRead } = req.query;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const userId = req.user.id;
 
     const query = { userId };
@@ -23,14 +24,14 @@ const getNotifications = async (req, res) => {
       query.isRead = isRead === 'true';
     }
 
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const skip = (page - 1) * limit;
 
     const [notifications, total] = await Promise.all([
       Notification.find(query)
         .populate('bookingId', 'bookingDate bookingTime status')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit)),
+        .limit(limit),
       Notification.countDocuments(query)
     ]);
 
@@ -39,10 +40,10 @@ const getNotifications = async (req, res) => {
       data: {
         notifications,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page,
+          limit,
           total,
-          totalPages: Math.ceil(total / parseInt(limit))
+          totalPages: Math.ceil(total / limit)
         }
       }
     });
@@ -93,25 +94,7 @@ const getCategoryCounts = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const counts = await Notification.aggregate([
-      { $match: { userId: new mongoose.Types.ObjectId(userId), isRead: false } },
-      { $group: { _id: '$category', count: { $sum: 1 } } }
-    ]);
-
-    const countsMap = {
-      total: 0,
-      booking: 0,
-      payment: 0,
-      verification: 0,
-      system: 0,
-      promotion: 0,
-      review: 0
-    };
-
-    counts.forEach(c => {
-      countsMap[c._id] = c.count;
-      countsMap.total += c.count;
-    });
+    const countsMap = await countsFor(userId);
 
     res.json({
       success: true,
@@ -142,29 +125,8 @@ const markByCategoryAsRead = async (req, res) => {
       { isRead: true, readAt: new Date() }
     );
 
-    // Get updated counts for all categories
-    const counts = await Notification.aggregate([
-      { $match: { userId: new mongoose.Types.ObjectId(userId), isRead: false } },
-      { $group: { _id: '$category', count: { $sum: 1 } } }
-    ]);
-
-    const countsMap = {
-      total: 0,
-      booking: 0,
-      payment: 0,
-      verification: 0,
-      system: 0,
-      promotion: 0,
-      review: 0
-    };
-
-    counts.forEach(c => {
-      countsMap[c._id] = c.count;
-      countsMap.total += c.count;
-    });
-
-    // Emit updated counts to user
-    socketManager.emitToUser(userId.toString(), 'notification:counts', countsMap);
+    // Fresh counts to the caller and to all their other tabs/devices
+    const countsMap = (await emitCounts(userId)) || (await countsFor(userId));
 
     res.json({
       success: true,
@@ -206,11 +168,7 @@ const markAsRead = async (req, res) => {
       await notification.save();
 
       // Get updated unread count and emit to user
-      const unreadCount = await Notification.countDocuments({
-        userId,
-        isRead: false
-      });
-      socketManager.emitToUser(userId.toString(), 'notification:count', { count: unreadCount });
+      await emitCounts(userId);
     }
 
     res.json({
@@ -243,7 +201,7 @@ const markAllAsRead = async (req, res) => {
     );
 
     // Emit updated count (0) to user
-    socketManager.emitToUser(userId.toString(), 'notification:count', { count: 0 });
+    await emitCounts(userId);
 
     res.json({
       success: true,
@@ -278,6 +236,8 @@ const deleteNotification = async (req, res) => {
         message: 'Notification not found'
       });
     }
+
+    if (!notification.isRead) await emitCounts(userId);
 
     res.json({
       success: true,

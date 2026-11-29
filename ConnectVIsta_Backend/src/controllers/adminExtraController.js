@@ -14,6 +14,7 @@ const ProviderSupportRequest = require('../models/ProviderSupportRequest');
 const ContactSubmission = require('../models/ContactSubmission');
 const ProviderService = require('../models/ProviderService');
 const Review = require('../models/Review');
+const Report = require('../models/Report');
 const Service = require('../models/Service');
 const Notification = require('../models/Notification');
 const catchAsync = require('../utils/catchAsync');
@@ -73,6 +74,7 @@ exports.getDashboard = catchAsync(async (req, res) => {
     pendingVerifications,
     openSupport,
     pendingContacts,
+    openReports,
     platformRevenueTotal,
     subscriptionRevenueTotal,
     bookingRevenueByMonth,
@@ -93,6 +95,7 @@ exports.getDashboard = catchAsync(async (req, res) => {
     ProviderVerification.countDocuments({ overallStatus: 'pending' }),
     ProviderSupportRequest.countDocuments({ status: { $in: ['open', 'in-progress'] } }),
     ContactSubmission.countDocuments({ status: 'pending' }),
+    Report.countDocuments({ status: 'open' }),
     Booking.aggregate([
       { $match: { status: 'completed', paymentStatus: { $in: PAID } } },
       { $group: { _id: null, total: { $sum: '$platformFee' } } }
@@ -198,7 +201,8 @@ exports.getDashboard = catchAsync(async (req, res) => {
         bookings: { total: totalBookings, today: bookingsToday, completed: bookingsByStatus.completed || 0 },
         pendingVerifications,
         openSupportTickets: openSupport,
-        pendingContacts
+        pendingContacts,
+        openReports
       },
       revenue: {
         platformFees: platformRevenueTotal[0]?.total || 0,
@@ -435,6 +439,34 @@ const setHidden = (hidden) =>
     const review = await Review.findByIdAndUpdate(req.params.id, update, { new: true });
     if (!review) return res.status(404).json({ success: false, message: 'Review not found' });
     const rating = await recalcProviderRating(review.providerId);
+    // the author and the reviewed provider both see the moderation outcome
+    try {
+      const [seeker, provider] = await Promise.all([
+        ServiceSeeker.findById(review.seekerId).select('userId').lean(),
+        ServiceProvider.findById(review.providerId).select('userId').lean()
+      ]);
+      const reason = req.body?.reason ? `: ${String(req.body.reason).slice(0, 150)}` : '';
+      if (seeker?.userId) {
+        await createNotification({
+          userId: seeker.userId,
+          title: hidden ? 'Your review was removed' : 'Your review was restored',
+          message: hidden ? `A moderator removed your review${reason}.` : 'A moderator restored your review.',
+          category: 'review',
+          type: hidden ? 'warning' : 'success',
+          actionUrl: '/user/bookings'
+        });
+      }
+      if (provider?.userId) {
+        await createNotification({
+          userId: provider.userId,
+          title: hidden ? 'A review was removed' : 'A review was restored',
+          message: 'Your rating has been recalculated.',
+          category: 'review',
+          type: 'info',
+          actionUrl: '/service-provider/reviews'
+        });
+      }
+    } catch (_) { /* notifications are best effort */ }
     res.json({
       success: true,
       message: hidden ? 'Review hidden' : 'Review restored',
@@ -533,13 +565,14 @@ exports.getAdminNotifications = catchAsync(async (req, res) => {
   else if (req.query.isRead === 'false') filter.isRead = false;
   applyDateRange(filter, req.query, 'createdAt');
 
-  const [notifications, total, unreadCount, verifications, supportTickets, contacts] = await Promise.all([
+  const [notifications, total, unreadCount, verifications, supportTickets, contacts, reports] = await Promise.all([
     Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Notification.countDocuments(filter),
     Notification.countDocuments({ userId: req.user.id, category: 'admin', isRead: false }),
     ProviderVerification.countDocuments({ overallStatus: 'pending' }),
     ProviderSupportRequest.countDocuments({ status: 'open' }),
-    ContactSubmission.countDocuments({ status: 'pending' })
+    ContactSubmission.countDocuments({ status: 'pending' }),
+    Report.countDocuments({ status: 'open' })
   ]);
 
   res.json({
@@ -547,7 +580,107 @@ exports.getAdminNotifications = catchAsync(async (req, res) => {
     data: notifications,
     pagination: buildPagination(total, page, limit),
     unreadCount,
-    pending: { verifications, supportTickets, contacts, total: verifications + supportTickets + contacts }
+    pending: { verifications, supportTickets, contacts, reports, total: verifications + supportTickets + contacts + reports }
   });
 });
 
+
+/* ------------------------------------------------------------------------------------------ */
+/* Provider custom-service requests ("Other (not listed)")                                      */
+/* ------------------------------------------------------------------------------------------ */
+
+/**
+ * GET /api/admin/service-requests?status=pending|approved|rejected&search&page&limit
+ * Services a provider typed in because theirs is not in the catalog.
+ */
+exports.listServiceRequests = catchAsync(async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+  const filter = { 'mainService.name': 'other' };
+  if (['pending', 'approved', 'rejected'].includes(req.query.status)) filter['customService.status'] = req.query.status;
+  const search = getSearch(req.query);
+  if (search) filter['customService.name'] = rx(search);
+  applyDateRange(filter, req.query, 'createdAt');
+
+  const [items, total, counts] = await Promise.all([
+    ProviderService.find(filter)
+      .populate({ path: 'providerId', select: 'businessName name userId', populate: { path: 'userId', select: 'email phone' } })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    ProviderService.countDocuments(filter),
+    ProviderService.aggregate([{ $match: { 'mainService.name': 'other' } }, { $group: { _id: '$customService.status', count: { $sum: 1 } } }])
+  ]);
+  const byStatus = { pending: 0, approved: 0, rejected: 0 };
+  counts.forEach((c) => { if (c._id) byStatus[c._id] = c.count; });
+  res.json({ success: true, data: items, pagination: buildPagination(total, page, limit), counts: byStatus });
+});
+
+/**
+ * PATCH /api/admin/service-requests/:id  { status:'approved'|'rejected', note? }
+ * Approving adds the name to the catalog (category "other") so every provider/seeker can use it; the provider is notified either way.
+ */
+exports.reviewServiceRequest = catchAsync(async (req, res) => {
+  const ps = await ProviderService.findOne({ _id: req.params.id, 'mainService.name': 'other' });
+  if (!ps) return res.status(404).json({ success: false, message: 'Request not found' });
+  const { status, note } = req.body;
+  const name = ps.customService?.name;
+
+  if (status === 'approved' && name) {
+    const exists = await Service.findOne({ name: new RegExp(`^${escapeRegex(name)}$`, 'i') }).select('_id').lean();
+    if (!exists) {
+      await Service.create({ name, category: 'other', description: `Provider-suggested service: ${name}`, isActive: true });
+      await catalogService.refreshCatalog();
+    }
+  }
+  ps.customService.status = status;
+  ps.customService.reviewNote = note || undefined;
+  ps.customService.reviewedAt = new Date();
+  await ps.save();
+  cache.del('admin:dashboard');
+
+  const provider = await ServiceProvider.findById(ps.providerId).select('userId').lean();
+  if (provider?.userId) {
+    await createNotification({
+      userId: provider.userId,
+      title: status === 'approved' ? 'Custom service approved' : 'Custom service not approved',
+      message: `"${name || 'Your service'}" was ${status}${note ? `: ${String(note).slice(0, 200)}` : '.'}`,
+      category: 'system',
+      type: status === 'approved' ? 'success' : 'warning',
+      actionUrl: '/service-provider/services'
+    });
+  }
+  res.json({ success: true, message: `Request ${status}`, data: ps });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+/* Broadcast                                                                                    */
+/* ------------------------------------------------------------------------------------------ */
+
+/**
+ * POST /api/admin/broadcast  { audience:'all'|'seekers'|'providers', title, message, actionUrl? }
+ * Sends an in-app announcement to every active user of the audience (category "system", always delivered).
+ */
+exports.broadcast = catchAsync(async (req, res) => {
+  const { audience, title, message, actionUrl } = req.body;
+  const roles = audience === 'seekers' ? ['seeker'] : audience === 'providers' ? ['provider'] : ['seeker', 'provider'];
+  const cursor = User.find({ role: { $in: roles }, isActive: { $ne: false } }).select('_id').lean().cursor();
+
+  let sent = 0;
+  let batch = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const docs = await Notification.insertMany(
+      batch.map((id) => ({ userId: id, title, message, category: 'system', type: 'info', ...(actionUrl ? { actionUrl } : {}), metadata: { kind: 'broadcast' } }))
+    );
+    docs.forEach((d) => socketManager.emitToUser(String(d.userId), 'notification:new', d));
+    sent += docs.length;
+    batch = [];
+  };
+  for await (const u of cursor) {
+    batch.push(u._id);
+    if (batch.length >= 500) await flush();
+  }
+  await flush();
+  res.json({ success: true, message: `Announcement sent to ${sent} user(s)`, data: { sent, audience } });
+});

@@ -3,6 +3,18 @@ const { applyDateRange, buildPagination } = require('../utils/dateRange');
 const { notifyAdmins } = require('../services/notificationService');
 const ProviderSupportRequest = require('../models/ProviderSupportRequest');
 const ServiceProvider = require('../models/ServiceProvider');
+const ServiceSeeker = require('../models/ServiceSeeker');
+const { createNotification } = require('../services/notificationService');
+
+// The caller's own tickets: provider tickets are keyed by providerId (legacy), all new ones also by requesterUserId
+const ownFilter = async (req) => {
+  const or = [{ requesterUserId: req.user.id }];
+  if (req.user.role === 'provider') {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean();
+    if (provider) or.push({ providerId: provider._id });
+  }
+  return { $or: or };
+};
 const catchAsync = require('../utils/catchAsync');
 
 /**
@@ -12,15 +24,17 @@ exports.createSupportRequest = catchAsync(async (req, res) => {
   const { title, description, category, priority, attachments } = req.body;
   const userId = req.user.id;
 
-  // Get provider info from user
-  const provider = await ServiceProvider.findOne({ userId });
+  const isSeeker = req.user.role === 'seeker';
+  const provider = isSeeker ? null : await ServiceProvider.findOne({ userId });
+  const seeker = isSeeker ? await ServiceSeeker.findOne({ userId }).select('name').lean() : null;
 
-  if (!provider) {
+  if (!provider && !seeker) {
     return res.status(404).json({
       success: false,
-      message: 'Provider profile not found. Please create your provider profile first.'
+      message: 'Profile not found. Please complete your profile first.'
     });
   }
+  const requesterName = provider ? (provider.businessName || provider.name) : seeker.name;
 
   // Validation
   if (!title || !description) {
@@ -31,7 +45,10 @@ exports.createSupportRequest = catchAsync(async (req, res) => {
   }
 
   const supportRequest = await ProviderSupportRequest.create({
-    providerId: provider._id,
+    providerId: provider ? provider._id : undefined,
+    requesterUserId: userId,
+    requesterRole: isSeeker ? 'seeker' : 'provider',
+    requesterName,
     title,
     description,
     category: category || 'other',
@@ -41,7 +58,7 @@ exports.createSupportRequest = catchAsync(async (req, res) => {
 
   notifyAdmins({
     title: 'New Support Ticket',
-    message: `${provider.businessName || 'A provider'}: ${String(title).slice(0, 100)}`,
+    message: `${requesterName || (isSeeker ? 'A customer' : 'A provider')}: ${String(title).slice(0, 100)}`,
     type: priority === 'urgent' || priority === 'high' ? 'warning' : 'info',
     actionUrl: '/admin/support',
     metadata: { kind: 'support', requestId: supportRequest._id, priority: supportRequest.priority }
@@ -62,18 +79,8 @@ exports.getProviderSupportRequests = catchAsync(async (req, res) => {
   const skip = (parseInt(page) - 1) * parseInt(limit);
   const userId = req.user.id;
 
-  // Get provider
-  const provider = await ServiceProvider.findOne({ userId });
-
-  if (!provider) {
-    return res.status(404).json({
-      success: false,
-      message: 'Provider profile not found'
-    });
-  }
-
-  // Build filter
-  const filter = { providerId: provider._id };
+  // Build filter (own tickets only)
+  const filter = await ownFilter(req);
 
   if (status) {
     filter.status = status;
@@ -135,6 +142,7 @@ exports.getAllSupportRequests = catchAsync(async (req, res) => {
     filter.$or = [
       { title: { $regex: escapeRegex(search), $options: 'i' } },
       { description: { $regex: escapeRegex(search), $options: 'i' } },
+      { requesterName: { $regex: escapeRegex(search), $options: 'i' } },
       ...(providers.length ? [{ providerId: { $in: providers.map((p) => p._id) } }] : [])
     ];
   }
@@ -142,6 +150,7 @@ exports.getAllSupportRequests = catchAsync(async (req, res) => {
   const total = await ProviderSupportRequest.countDocuments(filter);
   const requests = await ProviderSupportRequest.find(filter)
     .populate('providerId', 'name businessName email')
+    .populate('requesterUserId', 'email')
     .sort({ priority: 1, createdAt: -1 })
     .skip(skip)
     .limit(limit);
@@ -158,7 +167,8 @@ exports.getAllSupportRequests = catchAsync(async (req, res) => {
  */
 exports.getSupportRequestById = catchAsync(async (req, res) => {
   const request = await ProviderSupportRequest.findById(req.params.id)
-    .populate('providerId', 'name businessName email');
+    .populate('providerId', 'name businessName email')
+    .populate('requesterUserId', 'email');
 
   if (!request) {
     return res.status(404).json({
@@ -171,7 +181,9 @@ exports.getSupportRequestById = catchAsync(async (req, res) => {
   if (req.user.role !== 'admin') {
     const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean();
     const ownerId = request.providerId?._id || request.providerId;
-    if (!provider || !ownerId || ownerId.toString() !== provider._id.toString()) {
+    const ownsByProvider = provider && ownerId && ownerId.toString() === provider._id.toString();
+    const ownsByUser = request.requesterUserId && String(request.requesterUserId._id || request.requesterUserId) === req.user.id;
+    if (!ownsByProvider && !ownsByUser) {
       return res.status(404).json({ success: false, message: 'Support request not found' });
     }
   }
@@ -197,6 +209,8 @@ exports.updateSupportRequest = catchAsync(async (req, res) => {
     });
   }
 
+  const previousStatus = request.status;
+  const previousNotes = request.adminNotes;
   if (status && ['open', 'in-progress', 'resolved', 'closed'].includes(status)) {
     request.status = status;
   }
@@ -205,13 +219,51 @@ exports.updateSupportRequest = catchAsync(async (req, res) => {
     request.adminNotes = adminNotes;
   }
 
+  const statusChanged = request.status !== previousStatus;
+  const noteChanged = !!request.adminNotes && request.adminNotes !== previousNotes;
   await request.save();
+
+  // the requester must learn about the admin's reply / resolution
+  if (statusChanged || noteChanged) {
+    let ownerUserId = request.requesterUserId;
+    if (!ownerUserId && request.providerId) {
+      ownerUserId = (await ServiceProvider.findById(request.providerId).select('userId').lean())?.userId;
+    }
+    if (ownerUserId) {
+      await createNotification({
+        userId: ownerUserId,
+        title: statusChanged ? `Support ticket ${request.status}` : 'New reply on your support ticket',
+        message: noteChanged
+          ? String(request.adminNotes).slice(0, 200)
+          : `Your ticket "${String(request.title).slice(0, 60)}" is now ${request.status}.`,
+        category: 'system',
+        type: request.status === 'resolved' || request.status === 'closed' ? 'success' : 'info',
+        actionUrl: request.requesterRole === 'seeker' ? '/user/support' : '/service-provider/support-requests',
+        metadata: { kind: 'support', requestId: request._id }
+      });
+    }
+  }
 
   res.status(200).json({
     success: true,
     message: 'Support request updated successfully',
     data: request
   });
+});
+
+/**
+ * Withdraw own support request (requester only; not while an admin is working on it)
+ * @route DELETE /api/support/my-requests/:id
+ */
+exports.deleteMyRequest = catchAsync(async (req, res) => {
+  const own = await ownFilter(req);
+  const request = await ProviderSupportRequest.findOne({ _id: req.params.id, ...own });
+  if (!request) return res.status(404).json({ success: false, message: 'Support request not found' });
+  if (request.status === 'in-progress') {
+    return res.status(409).json({ success: false, message: 'Our team is already working on this request' });
+  }
+  await request.deleteOne();
+  res.json({ success: true, message: 'Support request withdrawn' });
 });
 
 /**

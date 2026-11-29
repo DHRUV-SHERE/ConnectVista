@@ -14,8 +14,9 @@ const socketManager = require('../utils/socketManager');
 const Payment = require('../models/Payment');
 const { ACTIVE_SLOT_STATUSES, normalizeTime, istDayKey, todayKeyIST, weekdayOfKey, istDayRange } = require('../utils/slots');
 
-// Socket payloads already carry the notification, so skip the extra 'notification:new' emit
-const notify = async (data) => (await createNotification(data, { emit: false })) || {};
+// Emits 'notification:new' (full document) to the recipient so the bell/badge update live;
+// the booking:* socket events only carry a trimmed copy for page refreshes.
+const notify = async (data) => (await createNotification(data)) || {};
 
 const BOOKING_STATUSES = ['pending', 'accepted', 'rejected', 'confirmed', 'in-progress', 'completed', 'cancelled', 'disputed'];
 
@@ -45,6 +46,9 @@ const checkSlot = async ({ providerId, slotDate, time, excludeId }) => {
 
   const schedule = await ProviderSchedule.findOne({ providerId });
   if (schedule) {
+    if (schedule.isAvailable === false) return 'Provider is not accepting bookings right now';
+    const off = (schedule.timeOff || []).find((d) => d.date === slotDate);
+    if (off) return `Provider is on leave on this date${off.reason ? ` (${off.reason})` : ''}`;
     const dayOfWeek = weekdayOfKey(slotDate);
     const daySchedule = schedule.weeklySchedule[dayOfWeek];
     if (daySchedule && !daySchedule.isAvailable) return `Provider is not available on ${dayOfWeek}s`;
@@ -107,11 +111,12 @@ const createBooking = async (req, res) => {
       seeker = new ServiceSeeker({
         userId: req.user.id,
         name: req.user.name || 'User',
+        gender: 'other',
         address: {
-          street: '',
-          city: '',
-          state: '',
-          pinCode: ''
+          street: 'Not provided',
+          city: 'Not provided',
+          state: 'Not provided',
+          pinCode: '000000'
         }
       });
       await seeker.save();

@@ -3,7 +3,8 @@ const ServiceProvider = require('../models/ServiceProvider');
 const Payment = require('../models/Payment');
 const paymentService = require('../services/paymentService');
 const logger = require('../utils/logger');
-const { parsePagination } = require('../utils/pagination');
+const { parsePagination, escapeRegex } = require('../utils/pagination');
+const { applyDateRange } = require('../utils/dateRange');
 
 const { PLANS } = paymentService;
 
@@ -133,7 +134,19 @@ const cancelSubscription = async (req, res) => {
 const getAllSubscriptions = async (req, res) => {
   try {
     const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
-    const subscriptions = await Subscription.find()
+    // filters: status, plan, duration, from/to (createdAt), search (provider business / owner name)
+    const filter = {};
+    if (['active', 'cancelled', 'expired'].includes(req.query.status)) filter.status = req.query.status;
+    if (['Basic', 'Professional', 'Business', 'Enterprise'].includes(req.query.plan)) filter.plan = req.query.plan;
+    if (['monthly', 'yearly'].includes(req.query.duration)) filter.duration = req.query.duration;
+    applyDateRange(filter, req.query, 'createdAt');
+    if (req.query.search) {
+      const rx = new RegExp(escapeRegex(String(req.query.search).slice(0, 100)), 'i');
+      const providers = await ServiceProvider.find({ $or: [{ businessName: rx }, { name: rx }] }).select('_id').limit(300).lean();
+      filter.providerId = { $in: providers.map((p) => p._id) };
+    }
+
+    const subscriptions = await Subscription.find(filter)
       .populate({
         path: 'providerId',
         select: 'businessName name userId',
@@ -144,7 +157,12 @@ const getAllSubscriptions = async (req, res) => {
       .limit(limit)
       .lean();
 
-    const total = await Subscription.countDocuments();
+    const [total, statusCounts] = await Promise.all([
+      Subscription.countDocuments(filter),
+      Subscription.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }])
+    ]);
+    const counts = { active: 0, cancelled: 0, expired: 0 };
+    statusCounts.forEach((c) => { counts[c._id] = c.count; });
     const totalRevenue = await Payment.aggregate([
       { $match: { status: 'success', type: 'subscription' } },
       { $group: { _id: null, total: { $sum: '$amount' } } }
@@ -167,6 +185,7 @@ const getAllSubscriptions = async (req, res) => {
       data: subscriptions,
       totalRevenue: totalRevenue[0]?.total || 0,
       monthlyRevenue,
+      counts,
       pagination: { total, page, limit, pages: Math.ceil(total / limit) }
     });
   } catch (error) {

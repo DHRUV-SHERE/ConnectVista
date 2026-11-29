@@ -11,6 +11,8 @@ const {
   getRecentServices
 } = require('../controllers/providerProfileController');
 const auth = require('../middleware/auth');
+const account = require('../controllers/accountController');
+const { validate, schemas } = require('../middleware/validate');
 
 // Import the CORRECT upload middleware
 const uploadBusinessImagesMiddleware = require('../middleware/uploadBusinessImages');
@@ -40,5 +42,9 @@ router.get('/nearby', auth(['seeker']), getNearbyProviders);
 // Dashboard routes
 router.get('/dashboard/stats', auth(['provider']), getProviderDashboardStats);
 router.get('/dashboard/recent-services', auth(['provider']), getRecentServices);
+
+// Holiday / leave calendar
+router.get('/provider/time-off', auth(['provider']), account.getTimeOff);
+router.put('/provider/time-off', auth(['provider']), validate(schemas.timeOff), account.setTimeOff);
 
 module.exports = router;

@@ -4,8 +4,13 @@ const providerSupportRequestSchema = new mongoose.Schema({
   providerId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'ServiceProvider',
-    required: [true, 'Provider ID is required']
+    required: false
   },
+
+  // Who raised the ticket (providers and seekers can both contact support)
+  requesterUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  requesterRole: { type: String, enum: ['provider', 'seeker'], default: 'provider' },
+  requesterName: { type: String, trim: true },
 
   title: {
     type: String,
@@ -67,6 +72,7 @@ const providerSupportRequestSchema = new mongoose.Schema({
 // Index for better query performance
 providerSupportRequestSchema.index({ providerId: 1, status: 1 });
 providerSupportRequestSchema.index({ createdAt: -1 });
+providerSupportRequestSchema.index({ requesterUserId: 1, createdAt: -1 });
 providerSupportRequestSchema.index({ status: 1, createdAt: -1 });
 providerSupportRequestSchema.index({ priority: 1, status: 1 });
 

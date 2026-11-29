@@ -244,6 +244,14 @@ const updateUserStatus = async (req, res) => {
 
     if (isActive === false) {
       await revokeUserSessions(user._id);
+    } else {
+      await createNotification({
+        userId: user._id,
+        title: 'Account reactivated',
+        message: 'Your account was reactivated by an administrator.',
+        category: 'system',
+        type: 'success'
+      });
     }
 
     res.json({ success: true, data: user });

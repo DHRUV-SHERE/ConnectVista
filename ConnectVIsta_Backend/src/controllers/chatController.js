@@ -6,6 +6,8 @@ const ServiceProvider = require('../models/ServiceProvider');
 const socketManager = require('../utils/socketManager');
 const catchAsync = require('../utils/catchAsync');
 const { parsePagination } = require('../utils/pagination');
+const { markConversationRead } = require('../services/chatService');
+const { notifyChatMessage } = require('../services/notificationService');
 
 /**
  * Load a booking and resolve whether the current user is its seeker or provider.
@@ -192,4 +194,150 @@ exports.getConversations = catchAsync(async (req, res) => {
     .filter(Boolean);
 
   res.status(200).json({ success: true, data: conversations });
+});/**
+ * Get messages for a specific booking, oldest first.
+ *   ?limit=N (default 100, max 200)  latest N messages
+ *   ?before=<messageId>              the N messages older than that message (history paging)
+ *   ?after=<messageId>               every message newer than that one, up to limit (reconnect resync)
+ * Response: { success, data: Message[], pagination: { hasMore } }  (hasMore: older messages exist)
+ */
+exports.getMessages = catchAsync(async (req, res) => {
+  const { bookingId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+    return res.status(400).json({ success: false, message: 'Invalid booking ID' });
+  }
+
+  const { booking, isSeeker, isProvider, seekerUserId, providerUserId } = await getParticipation(bookingId, req.user.id);
+  if (!booking) {
+    return res.status(404).json({ success: false, message: 'Booking not found' });
+  }
+  if (!isSeeker && !isProvider) {
+    return res.status(403).json({ success: false, message: 'Not authorized to view messages for this booking' });
+  }
+
+  const { limit } = parsePagination(req.query, { defaultLimit: 100, maxLimit: 200 });
+  const { before, after } = req.query;
+  const filter = { bookingId };
+  let messages;
+  let hasMore = false;
+  if (after) {
+    if (!mongoose.Types.ObjectId.isValid(after)) return res.status(400).json({ success: false, message: 'Invalid after cursor' });
+    filter._id = { $gt: after };
+    messages = await Message.find(filter).sort({ _id: 1 }).limit(limit).lean();
+  } else {
+    if (before) {
+      if (!mongoose.Types.ObjectId.isValid(before)) return res.status(400).json({ success: false, message: 'Invalid before cursor' });
+      filter._id = { $lt: before };
+    }
+    const rows = await Message.find(filter).sort({ _id: -1 }).limit(limit + 1).lean();
+    hasMore = rows.length > limit;
+    messages = rows.slice(0, limit).reverse();
+  }
+
+  // Opening the conversation reads the other party's messages (receipts + bell badge update)
+  markConversationRead({
+    bookingId,
+    readerId: req.user.id,
+    otherUserId: isSeeker ? providerUserId : seekerUserId
+  }).catch(() => {});
+
+  res.status(200).json({ success: true, data: messages, pagination: { hasMore } });
 });
+
+/**
+ * Mark the other party's messages in a booking conversation as read
+ * @route POST /api/chat/:bookingId/read
+ */
+exports.markRead = catchAsync(async (req, res) => {
+  const { bookingId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+    return res.status(400).json({ success: false, message: 'Invalid booking ID' });
+  }
+  const { booking, isSeeker, isProvider, seekerUserId, providerUserId } = await getParticipation(bookingId, req.user.id);
+  if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
+  if (!isSeeker && !isProvider) {
+    return res.status(403).json({ success: false, message: 'Not authorized for this booking' });
+  }
+  const updated = await markConversationRead({
+    bookingId,
+    readerId: req.user.id,
+    otherUserId: isSeeker ? providerUserId : seekerUserId
+  });
+  res.status(200).json({ success: true, data: { updated } });
+});
+
+/**
+ * Send a message. Optional `clientId` (<=64 chars) makes retries idempotent: re-sending the same
+ * clientId returns the already stored message (200) instead of creating a duplicate.
+ * Socket events: receiver gets 'chat:message' { bookingId, message, senderName }; the sender's other
+ * tabs get the same event with mine:true; the sender gets 'messages_delivered' once the receiver is online.
+ */
+exports.sendMessage = catchAsync(async (req, res) => {
+  const { bookingId, message, attachments, clientId } = req.body;
+
+  const { booking, isSeeker, isProvider, seekerUserId, providerUserId } = await getParticipation(bookingId, req.user.id);
+  if (!booking) {
+    return res.status(404).json({ success: false, message: 'Booking not found' });
+  }
+  if (!isSeeker && !isProvider) {
+    return res.status(403).json({ success: false, message: 'Not authorized to send messages for this booking' });
+  }
+  if (['cancelled', 'rejected'].includes(booking.status)) {
+    return res.status(400).json({ success: false, message: `Chat is closed for ${booking.status} bookings` });
+  }
+
+  if (clientId) {
+    const existing = await Message.findOne({ senderId: req.user.id, clientId }).lean();
+    if (existing) return res.status(200).json({ success: true, data: existing, duplicate: true });
+  }
+
+  const receiverId = isSeeker ? providerUserId : seekerUserId;
+  const senderName = isSeeker ? booking.seekerId.name : booking.providerId.businessName || booking.providerId.name;
+
+  let newMessage;
+  try {
+    newMessage = await Message.create({
+      bookingId,
+      senderId: req.user.id,
+      receiverId,
+      message,
+      attachments,
+      clientId
+    });
+  } catch (err) {
+    if (err && err.code === 11000 && clientId) {
+      const existing = await Message.findOne({ senderId: req.user.id, clientId }).lean();
+      if (existing) return res.status(200).json({ success: true, data: existing, duplicate: true });
+    }
+    throw err;
+  }
+
+  const delivered = socketManager.emitToUser(receiverId, 'chat:message', {
+    bookingId,
+    message: newMessage,
+    senderName
+  });
+  socketManager.emitToUser(req.user.id, 'chat:message', { bookingId, message: newMessage, senderName, mine: true });
+
+  if (delivered) {
+    const deliveredAt = new Date();
+    newMessage.deliveredAt = deliveredAt;
+    Message.updateOne({ _id: newMessage._id }, { deliveredAt })
+      .then(() => socketManager.emitToUser(req.user.id, 'messages_delivered', { bookingId: String(bookingId), messageIds: [String(newMessage._id)], deliveredAt }))
+      .catch(() => {});
+  }
+
+  // Bell entry for the receiver (one per unread burst), deep-linking into the conversation
+  const rolePrefix = isSeeker ? 'service-provider' : 'user';
+  await notifyChatMessage({
+    receiverId,
+    bookingId,
+    senderName,
+    preview: message,
+    actionUrl: `/${rolePrefix}/chat/${bookingId}`
+  });
+
+  res.status(201).json({ success: true, data: newMessage });
+});
+
+

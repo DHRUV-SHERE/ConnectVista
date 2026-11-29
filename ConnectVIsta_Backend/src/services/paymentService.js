@@ -20,7 +20,7 @@
 const Payment = require('../models/Payment');
 const Booking = require('../models/Booking');
 const Invoice = require('../models/Invoice');
-const { createNotification } = require('./notificationService');
+const { createNotification, notifyAdmins } = require('./notificationService');
 const Subscription = require('../models/Subscription');
 const ServiceProvider = require('../models/ServiceProvider');
 const WalletTransaction = require('../models/WalletTransaction');
@@ -71,6 +71,22 @@ const flagRefund = async (payment, reason) => {
     bookingId: payment.bookingId ? String(payment.bookingId) : undefined,
     invoiceId: payment.invoiceId ? String(payment.invoiceId) : undefined,
     reason
+  });
+  // Make it visible and actionable for admins (never throws)
+  await notifyAdmins({
+    title: 'Refund required',
+    message: `A captured payment of Rs ${payment.amount} could not be applied (${reason}). Review it under Payments.`,
+    type: 'warning',
+    actionUrl: '/admin/payments',
+    metadata: { kind: 'refund_required', paymentId: payment._id }
+  });
+  await createNotification({
+    userId: payment.userId,
+    title: 'Payment will be refunded',
+    message: `Your payment of Rs ${payment.amount} could not be applied (${reason}). It has been flagged and will be refunded to your original payment method.`,
+    category: 'payment',
+    type: 'warning',
+    metadata: { kind: 'refund_required', paymentId: payment._id }
   });
 };
 
@@ -464,6 +480,14 @@ const refundPayment = async (paymentId, { adminId, note } = {}) => {
         { $set: { paymentStatus: 'refunded', visitingPaidAmount: 0, updatedAt: new Date() } }
       );
     }
+    await createNotification({
+      userId: claimed.userId,
+      title: 'Refund initiated',
+      message: `Your payment of Rs ${claimed.amount} is being refunded. It can take 5-7 working days to reach your account.`,
+      category: 'payment',
+      type: 'success',
+      metadata: { kind: 'refunded', paymentId: claimed._id }
+    });
     return { payment: updated, refundId: refund ? refund.id : undefined };
   };
 

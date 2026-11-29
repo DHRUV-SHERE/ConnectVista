@@ -26,7 +26,7 @@ const notificationSchema = new mongoose.Schema({
   
   category: {
     type: String,
-    enum: ['booking', 'payment', 'verification', 'system', 'promotion', 'review', 'admin'],
+    enum: ['booking', 'payment', 'verification', 'system', 'promotion', 'review', 'admin', 'chat'],
     default: 'system'
   },
   

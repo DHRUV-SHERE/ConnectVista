@@ -105,6 +105,7 @@ app.use('/api/favorites', require('./routes/favouriteRoutes'));
 app.use('/api/contact', require('./routes/contactRoutes'));
 app.use('/api/support', require('./routes/supportRoutes'));
 app.use('/api/payments', require('./routes/paymentRoutes'));
+app.use('/api/reports', require('./routes/reportRoutes'));
 app.use('/api/ai', require('./routes/aiRoutes'));
 
 // 404 (Express 5: app.use without a path matches everything that fell through)

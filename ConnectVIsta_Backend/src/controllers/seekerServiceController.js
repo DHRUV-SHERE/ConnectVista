@@ -621,8 +621,10 @@ const getProviderDetails = async (req, res) => {
         responseTime: formatResponseTime(provider.schedule.responseTime),
         serviceAreaRadius: provider.schedule.serviceAreaRadius,
         isAvailable: provider.schedule.isAvailable,
-        weeklySchedule: provider.schedule.weeklySchedule
+        weeklySchedule: provider.schedule.weeklySchedule,
+        timeOff: (provider.schedule.timeOff || []).map((d) => d.date).filter((d) => d >= require('../utils/slots').todayKeyIST()).sort()
       } : {
+        timeOff: [],
         responseTime: 'Within 2 hours',
         serviceAreaRadius: 10,
         isAvailable: true,

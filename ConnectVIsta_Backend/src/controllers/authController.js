@@ -626,7 +626,8 @@ const getProfile = async (req, res) => {
         user: {
           id: user._id,
           email: user.email,
-          name: user.name,
+          phone: user.phone,
+          name: profile?.name || user.name,
           role: user.role,
           createdAt: user.createdAt
         },
