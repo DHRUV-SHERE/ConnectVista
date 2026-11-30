@@ -54,6 +54,22 @@ describe('Flow 6: payouts', () => {
     assert.equal(await M('WalletTransaction').countDocuments({ providerId: P.providerId, type: 'payout' }), 1);
   });
 
+  it('payout request is visible to admin (notification + detail) and to the provider (history)', async () => {
+    const adminNotes = await M('Notification').countDocuments({ userId: admin.id, category: 'admin', 'metadata.kind': 'payout_requested' });
+    assert.ok(adminNotes >= 1);
+    assert.equal(await M('Notification').countDocuments({ userId: P.id, category: 'payment', 'metadata.kind': 'payout_requested' }), 1);
+    const d = await api('GET', `/api/admin/payouts/${p1._id}`, { token: admin.token });
+    assert.equal(d.status, 200, d.text);
+    assert.equal(d.body.data.providerId.bankDetails.bankName, 'HDFC');
+    assert.ok(Array.isArray(d.body.data.ledger));
+    assert.equal((await api('GET', `/api/admin/payouts/${p1._id}`, { token: P.token })).status, 403);
+    const mine = await api('GET', '/api/wallet/payouts', { token: P.token });
+    assert.equal(mine.status, 200);
+    assert.equal(mine.body.data[0].status, 'pending');
+    assert.equal(mine.body.data[0].bankDetails.accountLast4, '9012');
+    assert.equal(mine.body.data[0].bankDetails.accountNumber, undefined);
+  });
+
   it('admin lists payouts with summary, filters and pagination; non-admin blocked', async () => {
     const res = await api('GET', '/api/admin/payouts?status=pending&limit=5', { token: admin.token });
     assert.equal(res.status, 200, res.text);

@@ -60,6 +60,16 @@ export const getBookings = (params) => API.get('/admin/bookings', { params });
 // Revenue
 export const getRevenue = (params) => API.get('/admin/revenue', { params });
 
+// Money: invoices, payments, refunds, payouts
+export const getInvoices = (params) => API.get('/admin/invoices', { params });
+export const getInvoice = (id) => API.get(`/admin/invoices/${id}`);
+export const getPayments = (params) => API.get('/admin/payments', { params });
+export const getPayment = (id) => API.get(`/admin/payments/${id}`);
+export const refundPayment = (id, note) => API.post(`/admin/payments/${id}/refund`, note ? { note } : {});
+export const getPayouts = (params) => API.get('/admin/payouts', { params });
+export const getPayout = (id) => API.get(`/admin/payouts/${id}`);
+export const updatePayout = (id, data) => API.patch(`/admin/payouts/${id}`, data);
+
 // Verifications
 export const getVerifications = (params) => API.get('/admin/verifications', { params });
 export const updateVerification = (id, data) => API.patch(`/admin/verifications/${id}`, data);
@@ -83,9 +93,22 @@ export const deleteAdminService = (id) => API.delete(`/admin/services/${id}`);
 // Admin notification feed
 export const getAdminNotifications = (params) => API.get('/admin/notifications', { params });
 export const markNotificationRead = (id) => API.patch(`/notifications/${id}/read`);
+export const markAllNotificationsRead = () => API.patch('/notifications/read-all');
 
 // Subscriptions (admin)
 export const getSubscriptions = (params) => API.get('/subscriptions/all', { params });
+
+// Announcements
+export const sendBroadcast = (data) => API.post('/admin/broadcast', data);
+
+// Provider custom-service requests
+export const getServiceRequests = (params) => API.get('/admin/service-requests', { params });
+export const reviewServiceRequest = (id, data) => API.patch(`/admin/service-requests/${id}`, data);
+
+// Reports raised by users, and the admin audit trail
+export const getAdminReports = (params) => API.get('/admin/reports', { params });
+export const updateAdminReport = (id, data) => API.patch(`/admin/reports/${id}`, data);
+export const getAuditLogs = (params) => API.get('/admin/audit-logs', { params });
 
 // Platform settings (GET returns { global }, PATCH admin only)
 export const getPlatformSettings = () => API.get('/settings');

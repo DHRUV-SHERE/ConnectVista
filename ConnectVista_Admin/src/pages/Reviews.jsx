@@ -90,6 +90,7 @@ export default function Reviews() {
       <PageHeader title="Reviews" description="Moderate seeker reviews. Hidden reviews disappear from public pages and no longer count toward a provider's rating." />
       <DataTable
         caption="Reviews"
+        exportName="reviews"
         columns={columns}
         {...list.tableProps}
         rowKey="_id"

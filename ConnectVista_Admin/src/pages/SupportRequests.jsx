@@ -12,12 +12,17 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useServerList } from '../hooks/useServerList';
 import { getErrorMessage } from '../services/api';
 import { supportService } from '../services/adminServices';
+import { useAsync } from '../hooks/useData';
 import { formatDate, formatDateTime, titleCase } from '../lib/format';
 
 const fetchRequests = ({ page, limit, ...filters }) => supportService.getSupportRequests(page, limit, filters);
 const CATEGORIES = ['technical', 'billing', 'account', 'booking', 'verification', 'other'];
 const STATUSES = ['open', 'in-progress', 'resolved', 'closed'];
-const who = (r) => r.providerId?.businessName || r.providerId?.name || 'Unknown provider';
+const who = (r) => {
+  const name = r.requesterName || r.providerId?.businessName || r.providerId?.name || 'Unknown';
+  return `${name} (${r.requesterRole === 'seeker' ? 'customer' : 'provider'})`;
+};
+const emailOf = (r) => r.providerId?.email || r.requesterUserId?.email;
 
 export default function SupportRequests() {
   const [params] = useSearchParams();
@@ -36,6 +41,10 @@ export default function SupportRequests() {
     { status: tab, category, priority, from: range.from, to: range.to },
     { initialQuery: params.get('q') || '' }
   );
+
+  // per-status counts for the tabs (refreshed whenever the list reloads)
+  const stats = useAsync(() => supportService.getSupportStats(), [list.total, tab], { toastError: false });
+  const byStatus = Object.fromEntries((stats.data?.data?.byStatus || []).map((x) => [x._id, x.count]));
 
   const open = (r) => { setSelected(r); setStatus(r.status); setNotes(r.adminNotes || ''); };
 
@@ -88,15 +97,15 @@ export default function SupportRequests() {
 
   return (
     <div>
-      <PageHeader title="Support requests" description="Help requests raised by providers." />
+      <PageHeader title="Support requests" description="Help requests raised by providers and customers." />
       <Tabs
         value={tab}
         onChange={setTab}
         aria-label="Request status"
         className="mb-4"
         tabs={[
-          { id: 'all', label: 'All', count: tab === 'all' ? list.total : undefined },
-          ...STATUSES.map((s) => ({ id: s, label: titleCase(s), count: tab === s ? list.total : undefined })),
+          { id: 'all', label: 'All', count: stats.data?.data?.total },
+          ...STATUSES.map((s) => ({ id: s, label: titleCase(s), count: byStatus[s] ?? 0 })),
         ]}
       />
       <DataTable
@@ -104,7 +113,7 @@ export default function SupportRequests() {
         caption="Support requests"
         columns={columns}
         {...list.tableProps}
-        searchPlaceholder="Search title, description, provider"
+        searchPlaceholder="Search title, description, requester"
         exportName="support-requests"
         onRowClick={open}
         rowActions={(r) => [
@@ -118,7 +127,7 @@ export default function SupportRequests() {
         ]}
         emptyIcon={LifeBuoy}
         emptyTitle="No support requests"
-        emptyDescription="Requests from providers will appear here."
+        emptyDescription="Requests from providers and customers will appear here."
         filters={
           <>
             <FilterSelect label="Category" value={category} onChange={setCategory}
@@ -148,7 +157,7 @@ export default function SupportRequests() {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <StatusBadge status={selected.priority}>{`${titleCase(selected.priority)} priority`}</StatusBadge>
               <span className="text-ink-3">{titleCase(selected.category)}</span>
-              {selected.providerId?.email && <a className="text-brand hover:underline" href={`mailto:${selected.providerId.email}`}>{selected.providerId.email}</a>}
+              {emailOf(selected) && <a className="text-brand hover:underline" href={`mailto:${emailOf(selected)}`}>{emailOf(selected)}</a>}
             </div>
             <p className="whitespace-pre-wrap rounded-control bg-surface-2 p-3 text-sm text-ink">{selected.description}</p>
             {(selected.attachments || []).length > 0 && (

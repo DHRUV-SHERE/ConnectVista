@@ -44,7 +44,7 @@ export const organizationLd = () => ({
   name: SITE,
   url: origin(),
   logo: abs(logo),
-  email: 'support.connectvista@gmail.com',
+  email: 'info.hexcodebreaker@gmail.com',
   telephone: '+91 93168 46548',
   address: {
     '@type': 'PostalAddress',
@@ -87,7 +87,7 @@ export default function SEO({
   useEffect(() => {
     const fullTitle = title.includes(SITE) ? title : `${title} | ${SITE}`;
     const canonical = url || origin() + window.location.pathname;
-    const img = abs(image || logo);
+    const img = abs(image || '/og-image.png');
 
     document.title = fullTitle;
     upsertMeta('name', 'description', description);

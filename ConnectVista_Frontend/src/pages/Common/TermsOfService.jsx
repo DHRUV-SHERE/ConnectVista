@@ -139,7 +139,7 @@ export default function TermsOfService() {
     {
       title: "18. Contact Information",
       content: `For questions about these Terms of Service:
-      • Email: support.connectvista@gmail.com
+      • Email: info.hexcodebreaker@gmail.com
       • Phone: +91 93168 46548
       • Address: Naroda, Ahmedabad, Gujarat - 382330`
     }

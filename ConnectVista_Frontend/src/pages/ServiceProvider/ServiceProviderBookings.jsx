@@ -195,17 +195,16 @@ const ServiceProviderBookings = () => {
   }, [fetchBookings, fetchCalendar, view]);
 
   useEffect(() => {
-    const offNew = subscribe('booking:new', (data) => {
-      toast.success(`New booking request from ${data.booking?.seekerName || 'a customer'}!`, { duration: 5000 });
-      refreshAll();
-    });
-    const offCancelled = subscribe('booking:cancelled', () => {
-      toast('A booking has been cancelled');
-      refreshAll();
-    });
+    // toasts come from SocketContext (one per notification); the page only refreshes its data
+    const offNew = subscribe('booking:new', refreshAll);
+    const offCancelled = subscribe('booking:cancelled', refreshAll);
+    const offRescheduled = subscribe('booking:rescheduled', refreshAll);
+    const offResync = subscribe('socket:reconnected', refreshAll);
     return () => {
       offNew();
       offCancelled();
+      offRescheduled();
+      offResync();
     };
   }, [subscribe, refreshAll]);
 
@@ -491,7 +490,7 @@ const ServiceProviderBookings = () => {
         </div>
       </Card>
 
-      <BookingDetailModal booking={detailBooking} onClose={closeDetail} />
+      <BookingDetailModal booking={detailBooking} onClose={closeDetail} onComplete={openComplete} />
       <RescheduleModal
         booking={rescheduleBooking}
         busy={Boolean(actionLoading)}

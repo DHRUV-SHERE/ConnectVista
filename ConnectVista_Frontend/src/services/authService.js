@@ -47,6 +47,9 @@ const authService = {
       currentPassword,
       newPassword
     });
+    // the server revoked every session and issued a fresh access token for this device
+    const fresh = response.data?.data?.accessToken;
+    if (fresh) { try { localStorage.setItem('accessToken', fresh); } catch { /* ignore */ } }
     return response.data;
   },
 

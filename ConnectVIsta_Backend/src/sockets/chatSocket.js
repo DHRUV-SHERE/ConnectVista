@@ -10,9 +10,8 @@
  * Every event verifies against the DB that the socket's user is the seeker or provider of that
  * booking (cached 60s per user+booking). Non-participants are silently rejected.
  */
-const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
-const Message = require('../models/Message');
+const { markConversationRead } = require('../services/chatService');
 const cache = require('../utils/cache');
 const socketManager = require('../utils/socketManager');
 const logger = require('../utils/logger');
@@ -86,19 +85,7 @@ const registerChatSocket = (socket) => {
   });
 
   handler('mark_read', async ({ bookingId, other, reply }) => {
-    const readAt = new Date();
-    const result = await Message.updateMany(
-      {
-        bookingId: new mongoose.Types.ObjectId(bookingId),
-        receiverId: new mongoose.Types.ObjectId(userId),
-        isRead: false
-      },
-      { isRead: true, readAt }
-    );
-    const updated = result.modifiedCount || 0;
-    if (updated > 0) {
-      socketManager.emitToUser(other, 'messages_read', { bookingId, readerId: userId, readAt });
-    }
+    const updated = await markConversationRead({ bookingId, readerId: userId, otherUserId: other });
     reply({ success: true, updated });
   });
 };

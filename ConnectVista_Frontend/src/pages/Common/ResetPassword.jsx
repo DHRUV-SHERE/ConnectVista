@@ -4,6 +4,7 @@ import { Lock, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
 import authService from '../../services/authService';
 import toast from 'react-hot-toast';
 import AuthShell from '../../components/Common/AuthShell';
+import PasswordStrength from '../../components/Common/PasswordStrength';
 import { Button, Input } from '../../components/ui';
 
 const ResetPassword = () => {
@@ -90,6 +91,7 @@ const ResetPassword = () => {
           iconLeft={<Lock size={18} aria-hidden="true" />}
           iconRight={toggle}
         />
+        <PasswordStrength value={password} />
         <Input
           label="Confirm password"
           id="confirmPassword"

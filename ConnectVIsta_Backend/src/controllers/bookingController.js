@@ -10,12 +10,15 @@ const { parsePagination, escapeRegex } = require('../utils/pagination');
 const { applyDateRange, buildPagination } = require('../utils/dateRange');
 const { record, withHistory } = require('../utils/statusHistory');
 const { createNotification } = require('../services/notificationService');
+const { serviceInfoForProvider, attachService } = require('../services/bookingService');
+const transactionalEmail = require('../services/transactionalEmail');
 const socketManager = require('../utils/socketManager');
 const Payment = require('../models/Payment');
 const { ACTIVE_SLOT_STATUSES, normalizeTime, istDayKey, todayKeyIST, weekdayOfKey, istDayRange } = require('../utils/slots');
 
-// Socket payloads already carry the notification, so skip the extra 'notification:new' emit
-const notify = async (data) => (await createNotification(data, { emit: false })) || {};
+// Emits 'notification:new' (full document) to the recipient so the bell/badge update live;
+// the booking:* socket events only carry a trimmed copy for page refreshes.
+const notify = async (data) => (await createNotification(data)) || {};
 
 const BOOKING_STATUSES = ['pending', 'accepted', 'rejected', 'confirmed', 'in-progress', 'completed', 'cancelled', 'disputed'];
 
@@ -45,6 +48,9 @@ const checkSlot = async ({ providerId, slotDate, time, excludeId }) => {
 
   const schedule = await ProviderSchedule.findOne({ providerId });
   if (schedule) {
+    if (schedule.isAvailable === false) return 'Provider is not accepting bookings right now';
+    const off = (schedule.timeOff || []).find((d) => d.date === slotDate);
+    if (off) return `Provider is on leave on this date${off.reason ? ` (${off.reason})` : ''}`;
     const dayOfWeek = weekdayOfKey(slotDate);
     const daySchedule = schedule.weeklySchedule[dayOfWeek];
     if (daySchedule && !daySchedule.isAvailable) return `Provider is not available on ${dayOfWeek}s`;
@@ -107,11 +113,12 @@ const createBooking = async (req, res) => {
       seeker = new ServiceSeeker({
         userId: req.user.id,
         name: req.user.name || 'User',
+        gender: 'other',
         address: {
-          street: '',
-          city: '',
-          state: '',
-          pinCode: ''
+          street: 'Not provided',
+          city: 'Not provided',
+          state: 'Not provided',
+          pinCode: '000000'
         }
       });
       await seeker.save();
@@ -201,11 +208,15 @@ const createBooking = async (req, res) => {
       pinCode: seeker.address?.pinCode || ''
     };
 
+    const serviceInfo = await serviceInfoForProvider(provider._id);
+
     // Create booking
     const booking = new Booking({
       seekerId: seeker._id,
       providerId,
       serviceId: serviceId || new mongoose.Types.ObjectId(), // Use provided serviceId or generate new one
+      serviceName: serviceInfo ? serviceInfo.name : undefined,
+      serviceCategory: serviceInfo ? serviceInfo.category : undefined,
       bookingDate: bookingDateObj,
       slotDate,
       bookingTime: slotTime,
@@ -268,6 +279,7 @@ const createBooking = async (req, res) => {
 
     // Populate booking for response
     const populatedBooking = await Booking.findById(booking._id)
+      .populate('serviceId', 'name category icon')
       .populate({
         path: 'providerId',
         select: 'name businessName userId',
@@ -288,7 +300,7 @@ const createBooking = async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Booking request created successfully',
-      data: withHistory(populatedBooking)
+      data: (await attachService([withHistory(populatedBooking)]))[0]
     });
 
   } catch (error) {
@@ -355,6 +367,7 @@ const getSeekerBookings = async (req, res) => {
 
     const [bookings, total] = await Promise.all([
       Booking.find(query)
+        .populate('serviceId', 'name category icon')
         .populate('providerId', 'name businessName businessAddress rating')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -366,7 +379,7 @@ const getSeekerBookings = async (req, res) => {
     res.json({
       success: true,
       data: {
-        bookings: bookings.map(withHistory),
+        bookings: await attachService(bookings.map(withHistory)),
         pagination: buildPagination(total, page, limit)
       }
     });
@@ -405,6 +418,7 @@ const getProviderBookings = async (req, res) => {
 
     const [bookings, total] = await Promise.all([
       Booking.find(query)
+        .populate('serviceId', 'name category icon')
         .populate({
           path: 'seekerId',
           select: 'name address profileImage',
@@ -459,7 +473,7 @@ const getProviderBookings = async (req, res) => {
     res.json({
       success: true,
       data: {
-        bookings: bookings.map(withHistory),
+        bookings: await attachService(bookings.map(withHistory)),
         stats: statsMap,
         pagination: buildPagination(total, page, limit)
       }
@@ -491,6 +505,7 @@ const getBookingById = async (req, res) => {
     }
 
     const booking = await Booking.findById(id)
+      .populate('serviceId', 'name category icon')
       .populate('providerId', 'name businessName businessAddress rating experienceYears')
       .populate({
         path: 'seekerId',
@@ -525,7 +540,7 @@ const getBookingById = async (req, res) => {
 
     res.json({
       success: true,
-      data: withHistory(booking)
+      data: (await attachService([withHistory(booking)]))[0]
     });
 
   } catch (error) {
@@ -613,6 +628,14 @@ const acceptBooking = async (req, res) => {
       }
     });
 
+    transactionalEmail.bookingConfirmed({
+      userId: seekerDoc.userId,
+      providerName: provider.businessName,
+      date: new Date(booking.bookingDate).toISOString().slice(0, 10),
+      time: booking.bookingTime,
+      bookingId: booking._id
+    });
+
     // Emit socket event to seeker
     socketManager.emitToUser(seekerDoc.userId.toString(), 'booking:accepted', {
       booking: {
@@ -631,6 +654,7 @@ const acceptBooking = async (req, res) => {
 
     // Populate booking for response
     const populatedBooking = await Booking.findById(booking._id)
+      .populate('serviceId', 'name category icon')
       .populate({
         path: 'providerId',
         select: 'name businessName userId',
@@ -651,7 +675,7 @@ const acceptBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking accepted successfully',
-      data: withHistory(populatedBooking)
+      data: (await attachService([withHistory(populatedBooking)]))[0]
     });
 
   } catch (error) {
@@ -752,6 +776,7 @@ const rejectBooking = async (req, res) => {
 
     // Populate booking for response
     const populatedBooking = await Booking.findById(booking._id)
+      .populate('serviceId', 'name category icon')
       .populate({
         path: 'providerId',
         select: 'name businessName userId',
@@ -772,7 +797,7 @@ const rejectBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking rejected',
-      data: withHistory(populatedBooking)
+      data: (await attachService([withHistory(populatedBooking)]))[0]
     });
 
   } catch (error) {
@@ -880,6 +905,7 @@ const cancelBooking = async (req, res) => {
 
     // Populate booking for response
     const populatedBooking = await Booking.findById(booking._id)
+      .populate('serviceId', 'name category icon')
       .populate({
         path: 'providerId',
         select: 'name businessName userId',
@@ -900,7 +926,7 @@ const cancelBooking = async (req, res) => {
     res.json({
       success: true,
       message: 'Booking cancelled successfully',
-      data: withHistory(populatedBooking)
+      data: (await attachService([withHistory(populatedBooking)]))[0]
     });
 
   } catch (error) {
@@ -1013,6 +1039,7 @@ const completeBooking = async (req, res) => {
 
 const populateForResponse = (q) =>
   q
+    .populate('serviceId', 'name category icon')
     .populate({ path: 'providerId', select: 'name businessName userId', populate: { path: 'userId', select: 'email' } })
     .populate({ path: 'seekerId', select: 'name userId', populate: { path: 'userId', select: 'email' } });
 
@@ -1130,7 +1157,7 @@ const rescheduleBooking = async (req, res) => {
     res.json({
       success: true,
       message: applyNow ? 'Booking rescheduled' : 'Reschedule request sent to the provider',
-      data: withHistory(populated),
+      data: (await attachService([withHistory(populated)]))[0],
       rescheduleApplied: applyNow
     });
   } catch (error) {
@@ -1234,7 +1261,7 @@ const respondToReschedule = async (req, res) => {
     res.json({
       success: true,
       message: action === 'accept' ? 'Reschedule accepted' : 'Reschedule rejected',
-      data: withHistory(populated)
+      data: (await attachService([withHistory(populated)]))[0]
     });
   } catch (error) {
     logger.error('Respond to reschedule error:', { error: error.message });

@@ -343,7 +343,11 @@ const deleteDocument = async (req, res) => {
 
     // Delete from Cloudinary
     const publicId = document.documentUrl.split('/').pop().split('.')[0];
-    await cloudinary.uploader.destroy(`connectvista/verification/${publicId}`);
+    try {
+      await cloudinary.uploader.destroy(`connectvista/verification/${publicId}`);
+    } catch (e) {
+      logger.warn('Cloudinary delete failed (document removed anyway)', { error: e.message });
+    }
 
     // Remove document from array
     verification.documents.pull(documentId);

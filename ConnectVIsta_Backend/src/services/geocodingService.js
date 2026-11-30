@@ -20,7 +20,7 @@ class GeocodingService {
       const response = await axios.get(url, {
         timeout: this.osmTimeout,
         headers: {
-          'User-Agent': 'ConnectVista/1.0 (contact@connectvista.com)'
+          'User-Agent': 'ConnectVista/1.0 (info.hexcodebreaker@gmail.com)'
         }
       });
 

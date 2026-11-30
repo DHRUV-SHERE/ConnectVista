@@ -1446,7 +1446,7 @@ ConnectVista/
 ## Appendix D: Support Contact
 
 For additional support:
-- Email: support@connectvista.com
+- Email: info.hexcodebreaker@gmail.com
 - Documentation: See `project data/` folder
 - API Docs: See `project data/postmanAPITesting.md`
 

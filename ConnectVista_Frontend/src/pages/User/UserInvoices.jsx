@@ -1,6 +1,7 @@
+import SEO from "../../components/SEO";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertCircle, CreditCard, Download, FileText, Search } from "lucide-react";
+import { AlertCircle, CreditCard, Download, Eye, FileText, Search } from "lucide-react";
 import toast from "react-hot-toast";
 import { invoiceAPI } from "../../services/invoiceAPI";
 import { payInvoice } from "../../services/invoicePayment";
@@ -9,6 +10,7 @@ import { generateInvoicePDF } from "../../utils/invoicePDF";
 import { Badge, Button, EmptyState, Input, PageHeader, Skeleton, StatCard, Tabs } from "../../components/ui";
 import { useDebouncedValue } from "../../components/User/hooks";
 import { inr } from "../../components/User/bookingStatus";
+import InvoiceDetailModal from "../../components/Billing/InvoiceDetailModal";
 
 const TABS = [
   { id: "all", label: "All" },
@@ -26,6 +28,8 @@ const UserInvoices = () => {
   const q = useDebouncedValue(search, 250).trim().toLowerCase();
   const [downloading, setDownloading] = useState(null);
   const [paying, setPaying] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [detailVersion, setDetailVersion] = useState(0);
   const { user } = useAuth();
 
   const load = useCallback(async ({ silent = false } = {}) => {
@@ -59,6 +63,7 @@ const UserInvoices = () => {
       if (result.status === "cancelled") toast("Payment cancelled. You can pay any time from here.");
       else if (result.status === "settled") { toast.success("Nothing left to pay. This invoice is settled."); await load({ silent: true }); }
       else { toast.success("Payment successful. Thank you!"); await load({ silent: true }); }
+      setDetailVersion((v) => v + 1);
     } catch (e) {
       const msg = e.response?.data?.message || e.message || "Payment failed";
       toast.error(msg);
@@ -73,7 +78,10 @@ const UserInvoices = () => {
     setDownloading(invoice._id);
     const id = toast.loading(`Preparing ${invoice.invoiceNumber}...`);
     try {
-      await generateInvoicePDF(invoice);
+      // the list row lacks party contact details; the detail endpoint has everything (fall back to the row)
+      let full = invoice;
+      try { const res = await invoiceAPI.getInvoice(invoice._id); if (res.success) full = res.data; } catch { /* use the list row */ }
+      await generateInvoicePDF(full);
       toast.success("Invoice downloaded", { id });
     } catch (e) {
       console.error("PDF Error:", e);
@@ -90,6 +98,12 @@ const UserInvoices = () => {
       </Button>
     );
 
+  const viewBtn = (invoice) => (
+    <Button size="sm" variant="ghost" onClick={() => setViewing(invoice)} iconLeft={<Eye size={15} aria-hidden="true" />} aria-label={`View details of invoice ${invoice.invoiceNumber}`}>
+      View
+    </Button>
+  );
+
   const downloadBtn = (invoice) => (
     <Button size="sm" variant="secondary" loading={downloading === invoice._id} onClick={() => download(invoice)} iconLeft={<Download size={15} aria-hidden="true" />} aria-label={`Download invoice ${invoice.invoiceNumber}`}>
       PDF
@@ -98,6 +112,7 @@ const UserInvoices = () => {
 
   return (
     <div className="container-page max-w-5xl py-6 sm:py-10">
+      <SEO title="Invoices" noindex />
       <PageHeader title="Invoices" description="Receipts for your completed services. Pay online invoices right here." />
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
@@ -143,7 +158,7 @@ const UserInvoices = () => {
                   <Badge tone={inv.paymentMethod === "online" ? "brand" : "neutral"} className="ml-auto capitalize">{inv.paymentMethod}</Badge>
                   <Badge tone={PAY_TONE[inv.paymentStatus] || "neutral"} dot className="capitalize">{inv.paymentStatus === "pending" ? "Unpaid" : inv.paymentStatus}</Badge>
                 </div>
-                <div className="mt-3 flex justify-end gap-2">{payBtn(inv)}{downloadBtn(inv)}</div>
+                <div className="mt-3 flex flex-wrap justify-end gap-2">{viewBtn(inv)}{payBtn(inv)}{downloadBtn(inv)}</div>
               </li>
             ))}
           </ul>
@@ -166,13 +181,13 @@ const UserInvoices = () => {
               <tbody className="divide-y divide-line">
                 {visible.map((inv) => (
                   <tr key={inv._id} className="hover:bg-surface-2/60">
-                    <td className="tnum px-4 py-3 text-ink-2">{inv.invoiceNumber}</td>
+                    <td className="tnum whitespace-nowrap px-4 py-3 text-ink-2">{inv.invoiceNumber}</td>
                     <td className="px-4 py-3"><span className="block font-medium text-ink">{inv.providerId?.businessName || inv.providerId?.name}</span><span className="text-ink-3">{inv.bookingId?.serviceId?.name || "Service"}</span></td>
-                    <td className="tnum px-4 py-3 text-ink-2">{fmt(inv.createdAt)}</td>
+                    <td className="tnum whitespace-nowrap px-4 py-3 text-ink-2">{fmt(inv.createdAt)}</td>
                     <td className="px-4 py-3"><Badge tone={inv.paymentMethod === "online" ? "brand" : "neutral"} className="capitalize">{inv.paymentMethod}</Badge></td>
                     <td className="px-4 py-3"><Badge tone={PAY_TONE[inv.paymentStatus] || "neutral"} dot className="capitalize">{inv.paymentStatus === "pending" ? "Unpaid" : inv.paymentStatus}</Badge></td>
                     <td className="tnum px-4 py-3 text-right font-semibold text-ink">{inr(inv.grandTotal)}</td>
-                    <td className="px-4 py-3"><div className="flex justify-end gap-2">{payBtn(inv)}{downloadBtn(inv)}</div></td>
+                    <td className="px-4 py-3"><div className="flex justify-end gap-2">{viewBtn(inv)}{payBtn(inv)}{downloadBtn(inv)}</div></td>
                   </tr>
                 ))}
               </tbody>
@@ -180,6 +195,8 @@ const UserInvoices = () => {
           </div>
         </>
       )}
+
+      <InvoiceDetailModal invoice={viewing} role="seeker" onClose={() => setViewing(null)} onPay={pay} paying={viewing && paying === viewing._id} version={detailVersion} />
     </div>
   );
 };

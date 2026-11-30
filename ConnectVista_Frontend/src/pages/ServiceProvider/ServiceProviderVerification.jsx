@@ -70,9 +70,7 @@ export default function ProviderVerification() {
   // Fetch verification status
   const fetchVerificationStatus = async () => {
     try {
-      console.log("Fetching verification status...");
       const response = await api.get("/verification/status");
-      console.log("API Response:", response.data);
       
       if (response.data.success) {
         const data = response.data.data;
@@ -129,21 +127,16 @@ export default function ProviderVerification() {
       // Skip if still loading or already checked
       if (isLoading || hasCheckedRedirect.current || !hasLoadedStatus.current) return;
       
-      console.log("Checking if should redirect...");
-      console.log("Verification status:", verificationStatus);
-      console.log("Profile:", profile);
       
       let shouldRedirect = false;
       
       // Check verification status from API
       if (verificationStatus?.provider?.verificationStatus === "approved") {
-        console.log("✅ Verified via API, redirecting to dashboard");
         shouldRedirect = true;
       }
       
       // Check profile from auth context
       if (profile?.isVerified) {
-        console.log("✅ Verified via profile, redirecting to dashboard");
         shouldRedirect = true;
       }
       
@@ -154,12 +147,9 @@ export default function ProviderVerification() {
         toast.success("Your account is already verified! Redirecting to dashboard...");
         
         setTimeout(() => {
-          console.log("Redirecting to dashboard...");
           navigate("/service-provider/dashboard", { replace: true });
         }, 1500);
       } else {
-        console.log("❌ Not verified, showing verification form");
-        console.log("Status:", verificationStatus?.provider?.verificationStatus);
         hasCheckedRedirect.current = true;
       }
     };

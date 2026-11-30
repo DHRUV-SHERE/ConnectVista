@@ -1,6 +1,7 @@
+import SEO from "../../components/SEO";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertCircle, Bell, BellOff, Calendar, CheckCheck, ChevronLeft, ChevronRight, CircleDollarSign, Megaphone, ShieldCheck, Star, Trash2 } from "lucide-react";
+import { AlertCircle, Bell, BellOff, Calendar, CheckCheck, ChevronLeft, ChevronRight, CircleDollarSign, Megaphone, MessageSquare, ShieldCheck, Star, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
 import { useSocket } from "../../contexts/SocketContext";
@@ -10,10 +11,11 @@ const TABS = [
   { id: "all", label: "All" },
   { id: "booking", label: "Bookings" },
   { id: "payment", label: "Payments" },
+  { id: "chat", label: "Messages" },
   { id: "review", label: "Reviews" },
   { id: "system", label: "System" },
 ];
-const ICONS = { booking: Calendar, payment: CircleDollarSign, verification: ShieldCheck, review: Star, promotion: Megaphone, system: Bell };
+const ICONS = { booking: Calendar, payment: CircleDollarSign, verification: ShieldCheck, review: Star, promotion: Megaphone, chat: MessageSquare, admin: Bell, system: Bell };
 
 const timeAgo = (d) => {
   const s = Math.floor((Date.now() - new Date(d)) / 1000);
@@ -50,11 +52,13 @@ const UserNotifications = () => {
   }, [setInitialUnreadCount]);
 
   useEffect(() => {
-    const off = subscribe("all", () => {
+    const refresh = () => {
       fetchNotifications(true);
       serviceAPI.getUnreadCount().then((r) => r.success && updateUnreadCount(r.data.unreadCount)).catch(() => {});
-    });
-    return () => off();
+    };
+    const off = subscribe("all", refresh);
+    const offResync = subscribe("socket:reconnected", refresh);
+    return () => { off(); offResync(); };
   }, [subscribe, fetchNotifications, updateUnreadCount]);
 
   const markRead = async (n) => {
@@ -99,6 +103,7 @@ const UserNotifications = () => {
 
   return (
     <div className="container-page max-w-3xl py-6 sm:py-10">
+      <SEO title="Notifications" noindex />
       <PageHeader
         title="Notifications"
         description={unreadCount > 0 ? `${unreadCount} unread` : "You are all caught up."}

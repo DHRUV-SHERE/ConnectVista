@@ -24,6 +24,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import toast from "react-hot-toast";
 import serviceCategoriesData from "../../data/services.json";
 import AuthShell from "../../components/Common/AuthShell";
+import PasswordStrength from "../../components/Common/PasswordStrength";
 import Stepper from "../../components/Common/Stepper";
 import { Button, Input, Textarea, fieldBase } from "../../components/ui";
 import MapLocationPicker from "../../components/Common/MapLocationPicker";
@@ -379,6 +380,7 @@ export default function ServiceProviderSignup() {
               iconRight={pwToggle}
               {...field("password")}
             />
+            <PasswordStrength value={formData.password} />
             <Textarea
               label="Business description"
               rows={3}

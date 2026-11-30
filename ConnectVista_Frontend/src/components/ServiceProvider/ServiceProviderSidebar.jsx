@@ -2,7 +2,7 @@ import { memo, useEffect, useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, User, Calendar, Star, Bell, CreditCard, Settings, LogOut, Wallet,
-  FileText, Headset, MessageSquare, BadgeCheck, Clock3, ShieldAlert, PanelLeftClose, PanelLeftOpen, X,
+  FileText, Headset, Wrench, MessageSquare, BadgeCheck, Clock3, ShieldAlert, PanelLeftClose, PanelLeftOpen, X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
@@ -13,6 +13,7 @@ import { cx } from '../ui';
 const NAV = [
   { name: 'Dashboard', href: '/service-provider/dashboard', icon: LayoutDashboard, end: true },
   { name: 'Bookings', href: '/service-provider/bookings', icon: Calendar, category: 'booking' },
+  { name: 'Services', href: '/service-provider/services', icon: Wrench },
   { name: 'Messages', href: '/service-provider/chat', icon: MessageSquare },
   { name: 'Reviews', href: '/service-provider/reviews', icon: Star, category: 'review' },
   { name: 'Wallet & Earnings', href: '/service-provider/wallet', icon: Wallet, category: 'payment' },

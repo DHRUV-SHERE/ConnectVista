@@ -1,7 +1,9 @@
 import { cx } from './cx';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
 /** PageHeader - title row. actions wrap under the title on mobile. */
 export default function PageHeader({ title, description, actions, breadcrumb, className }) {
+  useDocumentTitle(typeof title === 'string' ? title : undefined);
   return (
     <header className={cx('flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between mb-5', className)}>
       <div className="min-w-0">

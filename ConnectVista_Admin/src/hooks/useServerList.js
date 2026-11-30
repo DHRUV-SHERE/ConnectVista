@@ -33,10 +33,25 @@ export function useServerList(fetcher, filters = {}, { limit: initialLimit = 20,
   const onPageChange = useCallback((p) => setPg({ key, page: p }), [key]);
   const onPageSizeChange = useCallback((n) => setLimit(n), []);
 
+  // Every row matching the current search + filters (pages of 100, capped) for CSV export
+  const fetchAll = useCallback(async () => {
+    const all = [];
+    const MAX_ROWS = 5000;
+    for (let p = 1; all.length < MAX_ROWS; p += 1) {
+      const body = toBody(await fetcher(clean({ ...filters, search: query.trim() || undefined, page: p, limit: 100 })));
+      const batch = body.data || [];
+      all.push(...batch);
+      const pages = body.pagination?.pages ?? 1;
+      if (!batch.length || p >= pages) break;
+    }
+    return all;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, fetcher]);
+
   const tableProps = {
     data: rows,
     loading: res.loading,
-    server: { total, page, pageSize: limit, query, onPageChange, onPageSizeChange, onQueryChange: setQuery },
+    server: { total, page, pageSize: limit, query, onPageChange, onPageSizeChange, onQueryChange: setQuery, fetchAll },
   };
 
   return { rows, total, body: res.data?.body, loading: res.loading, error: res.error, reload: res.reload, query, tableProps };

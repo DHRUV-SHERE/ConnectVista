@@ -5,6 +5,9 @@ const ServiceSeeker = require('../models/ServiceSeeker');
 const WalletTransaction = require('../models/WalletTransaction');
 const Payment = require('../models/Payment');
 const paymentService = require('../services/paymentService');
+const { createNotification } = require('../services/notificationService');
+const transactionalEmail = require('../services/transactionalEmail');
+const { buildInvoiceDetail } = require('../services/invoiceDetail');
 const { record } = require('../utils/statusHistory');
 const GlobalSettings = require('../models/GlobalSettings');
 const logger = require('../utils/logger');
@@ -212,6 +215,33 @@ exports.generateInvoice = catchAsync(async (req, res) => {
       // Money and booking are already consistent; only the ledger row is missing
       logger.error('Invoice: wallet ledger row failed', { invoiceId: String(invoice._id), error: err.message });
     }
+  }
+
+  // Tell the customer their invoice is ready (never blocks or fails the request)
+  try {
+    const seeker = await ServiceSeeker.findById(booking.seekerId).select('userId').lean();
+    if (seeker?.userId) {
+      await createNotification({
+        userId: seeker.userId,
+        category: 'payment',
+        type: 'info',
+        bookingId: booking._id,
+        title: 'Invoice ready',
+        message: paymentMethod === 'cash'
+          ? `Invoice ${invoice.invoiceNumber} for ₹${grandTotal} was recorded as paid in cash.`
+          : `Invoice ${invoice.invoiceNumber} for ₹${grandTotal} is ready. Pay online from your invoices.`,
+        actionUrl: '/user/invoices',
+        metadata: { invoiceId: String(invoice._id) }
+      });
+      transactionalEmail.invoiceReady({
+        userId: seeker.userId,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: grandTotal,
+        paid: paymentMethod === 'cash'
+      });
+    }
+  } catch (err) {
+    logger.error('Invoice: customer notification failed', { error: err.message });
   }
 
   res.status(201).json({
@@ -436,4 +466,25 @@ exports.getSeekerInvoices = catchAsync(async (req, res) => {
     data: invoices,
     pagination: { total, page, limit, pages: Math.ceil(total / limit) }
   });
+});
+
+/**
+ * Full detail of one invoice (charge breakdown, payments, timeline) for its seeker or provider.
+ * Ownership is part of the query: someone else's invoice is a 404, never a 403 (no id probing).
+ * @route GET /api/invoices/:id
+ */
+exports.getInvoiceById = catchAsync(async (req, res) => {
+  const isProvider = req.user.role === 'provider';
+  const owner = isProvider
+    ? await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean()
+    : await ServiceSeeker.findOne({ userId: req.user.id }).select('_id').lean();
+  if (!owner) {
+    return res.status(404).json({ success: false, message: 'Invoice not found' });
+  }
+  const scope = isProvider ? { providerId: owner._id } : { seekerId: owner._id };
+  const data = await buildInvoiceDetail(req.params.id, scope, isProvider ? 'provider' : 'seeker', req.user.id);
+  if (!data) {
+    return res.status(404).json({ success: false, message: 'Invoice not found' });
+  }
+  res.json({ success: true, data });
 });

@@ -1,8 +1,11 @@
-import { useState } from "react";
-import { Zap } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Info, Zap } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
+import { accountAPI } from "../../services/accountAPI";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
 import { sendNewBookingEmail } from "../../services/emailService";
+import { serviceLabel } from "../../components/User/serviceLabel";
 import { Modal, Button, Input, Textarea, Select, Badge } from "../../components/ui";
 
 // Time slots in 24-hour format for the API
@@ -12,29 +15,64 @@ const TIME_SLOTS = [
   ["05:00 PM", "17:00"], ["06:00 PM", "18:00"],
 ];
 
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
 const BookingModal = ({ provider, onClose, onSuccess }) => {
+  const { user } = useAuth();
+  const [schedule, setSchedule] = useState(null);
+  const [addresses, setAddresses] = useState([]);
   const [bookingData, setBookingData] = useState({
-    date: "", time: "", address: "", description: "", phone: "", duration: "1", priority: "normal",
+    date: "", time: "", address: "", description: "", phone: "", priority: "normal",
   });
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const providerId = provider._id || provider.id;
+  useEffect(() => {
+    let alive = true;
+    serviceAPI.getProviderProfile(providerId).then((r) => { if (alive) setSchedule(r?.data?.schedule || null); }).catch(() => {});
+    accountAPI.listAddresses().then((r) => {
+      if (!alive) return;
+      const list = r?.data || [];
+      setAddresses(list);
+      const def = list.find((a) => a.isDefault) || list[0];
+      if (def) setBookingData((d) => (d.address ? d : { ...d, address: [def.street, def.city, def.state, def.pinCode].filter(Boolean).join(", ") }));
+    }).catch(() => {});
+    if (user?.phone) setBookingData((d) => (d.phone ? d : { ...d, phone: user.phone }));
+    return () => { alive = false; };
+  }, [providerId, user?.phone]);
+
+  // Why the chosen date cannot be booked (leave day / weekly day off / provider paused), or null
+  const dateProblem = useMemo(() => {
+    if (!schedule || !bookingData.date) return null;
+    if (schedule.isAvailable === false) return "This provider is not accepting bookings right now.";
+    if ((schedule.timeOff || []).includes(bookingData.date)) return "This provider is on leave on that date.";
+    const day = WEEKDAYS[new Date(`${bookingData.date}T00:00:00`).getDay()];
+    if (schedule.weeklySchedule?.[day] && schedule.weeklySchedule[day].isAvailable === false) return `This provider does not work on ${day[0].toUpperCase()}${day.slice(1)}s.`;
+    return null;
+  }, [schedule, bookingData.date]);
+
   const services = provider.services || provider.serviceDetails?.subServices || [];
   const mainService = provider.serviceDetails?.mainService || provider.mainService || "";
-  const mainServiceName = typeof mainService === "string" ? mainService : mainService?.name || "";
+  const mainServiceName = serviceLabel(mainService);
 
   const set = (key) => (e) => {
     setBookingData((d) => ({ ...d, [key]: e.target.value }));
     setErrors((er) => ({ ...er, [key]: undefined }));
   };
 
-  const basePrice = provider.serviceDetails?.minPrice || provider.startingPrice || 500;
-  const total = Math.round(basePrice * parseInt(bookingData.duration, 10) * (bookingData.priority === "urgent" ? 1.5 : 1));
+  // Mirrors the server: the visiting charge (provider's starting price) plus a 2% service fee is due on booking;
+  // the price of the work itself is quoted by the provider in the invoice.
+  const rate = provider.serviceDetails?.minPrice || provider.startingPrice || null;
+  const visiting = provider.startingPrice || 200;
+  const serviceFee = Math.round(visiting * 0.02);
+  const dueNow = visiting + serviceFee;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     const next = {};
     if (!bookingData.date) next.date = "Pick a date";
+    else if (dateProblem) next.date = dateProblem;
     if (!bookingData.time) next.time = "Pick a time slot";
     if (!bookingData.address.trim()) next.address = "Enter the service address";
     if (!bookingData.phone.trim()) next.phone = "Enter a contact number";
@@ -92,7 +130,8 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
     }
   };
 
-  const today = new Date().toISOString().split("T")[0];
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
   return (
     <Modal
@@ -123,35 +162,40 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Input label="Date" type="date" required min={today} value={bookingData.date} onChange={set("date")} disabled={isSubmitting} error={errors.date} />
+          <Input label="Date" type="date" required min={today} value={bookingData.date} onChange={set("date")} disabled={isSubmitting} error={errors.date || dateProblem || undefined} />
           <Select label="Time slot" required value={bookingData.time} onChange={set("time")} disabled={isSubmitting} error={errors.time}>
             <option value="">Select time</option>
             {TIME_SLOTS.map(([label, value]) => <option key={value} value={value}>{label}</option>)}
           </Select>
-          <Select label="Duration" value={bookingData.duration} onChange={set("duration")} disabled={isSubmitting}>
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((h) => <option key={h} value={h}>{h} hour{h > 1 ? "s" : ""}</option>)}
-          </Select>
           <Select label="Priority" value={bookingData.priority} onChange={set("priority")} disabled={isSubmitting}>
             <option value="normal">Standard</option>
-            <option value="urgent">Urgent (+50%)</option>
+            <option value="urgent">Urgent (flagged to the provider)</option>
           </Select>
         </div>
 
+        {addresses.length > 1 && (
+          <Select label="Saved addresses" value="" onChange={(e) => { const a = addresses.find((x) => x._id === e.target.value); if (a) setBookingData((d) => ({ ...d, address: [a.street, a.city, a.state, a.pinCode].filter(Boolean).join(", ") })); }}>
+            <option value="">Use a saved address</option>
+            {addresses.map((a) => <option key={a._id} value={a._id}>{a.label} - {a.street}, {a.city}</option>)}
+          </Select>
+        )}
         <Textarea label="Service address" required rows={2} placeholder="House / street, area, landmark" value={bookingData.address} onChange={set("address")} disabled={isSubmitting} error={errors.address} />
         <Input label="Phone number" type="tel" required autoComplete="tel" placeholder="+91 98765 43210" value={bookingData.phone} onChange={set("phone")} disabled={isSubmitting} error={errors.phone} />
         <Textarea label="Notes for the provider" hint="Optional" rows={3} placeholder="Anything the provider should know before arriving" value={bookingData.description} onChange={set("description")} disabled={isSubmitting} />
 
         <dl className="rounded-card bg-surface-2 p-4 text-sm">
-          <div className="flex justify-between py-0.5"><dt className="text-ink-2">Base rate</dt><dd className="tnum text-ink">₹{basePrice}/hr</dd></div>
-          <div className="flex justify-between py-0.5"><dt className="text-ink-2">Duration</dt><dd className="tnum text-ink">{bookingData.duration} hr</dd></div>
+          {rate != null && <div className="flex justify-between py-0.5"><dt className="text-ink-2">Service rates from</dt><dd className="tnum text-ink">{`₹${rate.toLocaleString("en-IN")}`}</dd></div>}
+          <div className="flex justify-between py-0.5"><dt className="text-ink-2">Visiting charge</dt><dd className="tnum text-ink">{`₹${visiting.toLocaleString("en-IN")}`}</dd></div>
+          <div className="flex justify-between py-0.5"><dt className="text-ink-2">Service fee (2%)</dt><dd className="tnum text-ink">{`₹${serviceFee.toLocaleString("en-IN")}`}</dd></div>
           {bookingData.priority === "urgent" && (
-            <div className="flex justify-between py-0.5"><dt className="inline-flex items-center gap-1 text-ink-2"><Zap size={14} aria-hidden="true" />Urgent charge</dt><dd className="tnum text-danger">+50%</dd></div>
+            <div className="flex justify-between py-0.5"><dt className="inline-flex items-center gap-1 text-ink-2"><Zap size={14} aria-hidden="true" />Urgent request</dt><dd className="text-ink-2">Marked as priority</dd></div>
           )}
           <div className="mt-2 flex justify-between border-t border-line pt-2 font-semibold">
-            <dt className="text-ink">Estimated total</dt><dd className="tnum font-display text-lg text-brand">₹{total}</dd>
+            <dt className="text-ink">Due on booking</dt><dd className="tnum font-display text-lg text-brand">{`₹${dueNow.toLocaleString("en-IN")}`}</dd>
           </div>
-          <p className="mt-1 text-xs text-ink-3">Final price may vary. A 5% platform fee is added.</p>
+          <p className="mt-1 text-xs text-ink-3">The provider quotes the cost of the work in your invoice once the job is done.</p>
         </dl>
+        <p className="flex items-start gap-2 text-xs text-ink-3"><Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />Cancellation policy: you can cancel or reschedule from My Bookings until the job is completed, with no cancellation fee from ConnectVista. Online payments for a cancelled booking are refunded after our team reviews them. See the <a href="/refund" target="_blank" rel="noreferrer" className="underline">refund policy</a>.</p>
       </form>
     </Modal>
   );

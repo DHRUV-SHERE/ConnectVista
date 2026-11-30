@@ -4,6 +4,16 @@ import { useState, useRef, useEffect } from "react";
 import resources from "../../resources";
 import ThemeToggle from "./ThemeToggle";
 import { Button } from "../ui";
+import { useAuth } from "../../contexts/AuthContext";
+
+/** Where a signed-in user's "home" is (never the public landing page). */
+export const useHomePath = () => {
+  const { isAuthenticated, isProvider, isSeeker, profile } = useAuth();
+  if (!isAuthenticated) return "/";
+  if (isSeeker) return "/user/home";
+  if (isProvider) return profile?.isVerified === false ? "/service-provider/verify" : "/service-provider/dashboard";
+  return "/";
+};
 
 const navLinks = [
   { to: "/", label: "Home" },
@@ -16,8 +26,10 @@ const signupOptions = [
   { to: "/service-provider/signup", icon: Building, title: "Service provider", text: "Offer your services" },
 ];
 
-export const Brand = ({ className = "", size = 32 }) => (
-  <Link to="/" className={`flex items-center gap-2.5 shrink-0 rounded-lg ${className}`} aria-label="ConnectVista home">
+export const Brand = ({ className = "", size = 32 }) => {
+  const home = useHomePath();
+  return (
+  <Link to={home} className={`flex items-center gap-2.5 shrink-0 rounded-lg ${className}`} aria-label="ConnectVista home">
     <img
       src={resources.Logo.src}
       alt=""
@@ -30,10 +42,13 @@ export const Brand = ({ className = "", size = 32 }) => (
       Connect<span className="text-brand">Vista</span>
     </span>
   </Link>
-);
+  );
+};
 
 const CommonNavbar = () => {
   const location = useLocation();
+  const { isAuthenticated } = useAuth();
+  const home = useHomePath();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showSignupDropdown, setShowSignupDropdown] = useState(false);
   const dropdownRef = useRef(null);
@@ -93,6 +108,11 @@ const CommonNavbar = () => {
           <div className="flex items-center gap-1.5">
             <ThemeToggle />
 
+            {isAuthenticated ? (
+              <div className="hidden md:flex items-center gap-2">
+                <Button as={Link} to={home} size="sm">Go to dashboard</Button>
+              </div>
+            ) : (
             <div className="hidden md:flex items-center gap-2">
               <Button as={Link} to="/login" variant="ghost" size="sm">
                 Log in
@@ -141,6 +161,7 @@ const CommonNavbar = () => {
                 )}
               </div>
             </div>
+            )}
 
             <button
               type="button"
@@ -165,6 +186,11 @@ const CommonNavbar = () => {
               ))}
             </div>
 
+            {isAuthenticated ? (
+              <div className="mt-4 border-t border-line pt-4">
+                <Button as={Link} to={home} fullWidth>Go to dashboard</Button>
+              </div>
+            ) : (
             <div className="mt-4 grid gap-2 border-t border-line pt-4">
               <Button as={Link} to="/login" variant="secondary" fullWidth>
                 Log in
@@ -186,6 +212,7 @@ const CommonNavbar = () => {
                 </Link>
               ))}
             </div>
+            )}
           </div>
         )}
       </nav>

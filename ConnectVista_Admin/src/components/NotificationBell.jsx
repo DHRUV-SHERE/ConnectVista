@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, LifeBuoy, Mail, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Bell, Flag, Landmark, LifeBuoy, ListPlus, Mail, ShieldCheck } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { cx } from './ui';
-import { getAdminNotifications, markNotificationRead } from '../services/api';
+import { io } from 'socket.io-client';
+import { getAdminNotifications, getErrorMessage, markAllNotificationsRead, markNotificationRead, TOKEN_KEY } from '../services/api';
 import { timeAgo } from '../lib/format';
 
-const POLL_MS = 60_000;
+const POLL_MS = 120_000; // safety net only; live updates arrive over the socket
+const API_ORIGIN = (() => {
+  try { return new URL(import.meta.env.VITE_API_URL || 'http://localhost:5000/api').origin; } catch { return 'http://localhost:5000'; }
+})();
 
 const QUEUES = [
   { key: 'verifications', label: 'Provider verifications', hint: 'awaiting review', icon: ShieldCheck, to: '/admin/verification' },
   { key: 'supportTickets', label: 'Open support requests', hint: 'need a reply', icon: LifeBuoy, to: '/admin/support' },
   { key: 'contacts', label: 'Pending contact messages', hint: 'unanswered', icon: Mail, to: '/admin/contacts' },
+  { key: 'reports', label: 'Open reports', hint: 'to review', icon: Flag, to: '/admin/reports' },
+  { key: 'payouts', label: 'Payout requests', hint: 'to process', icon: Landmark, to: '/admin/payouts' },
+  { key: 'refunds', label: 'Refunds required', hint: 'to issue', icon: AlertTriangle, to: '/admin/payments' },
+  { key: 'serviceRequests', label: 'Service requests', hint: 'to review', icon: ListPlus, to: '/admin/service-requests' },
 ];
 
-/** Header bell: live queue counts + latest admin events. Polls every 60s while the tab is visible. */
+/** Header bell: live queue counts + latest admin events (socket-driven, with a 2 minute poll as a safety net). */
 export default function NotificationBell() {
   const navigate = useNavigate();
   const [state, setState] = useState({ pending: null, events: [], unread: 0, failed: false });
@@ -44,6 +53,21 @@ export default function NotificationBell() {
     return () => { stop(); document.removeEventListener('visibilitychange', onVis); };
   }, [load]);
 
+  // Live admin events (new verification upload, support ticket, contact message, ...)
+  useEffect(() => {
+    if (!localStorage.getItem(TOKEN_KEY)) return undefined;
+    const socket = io(API_ORIGIN, {
+      auth: (cb) => cb({ token: localStorage.getItem(TOKEN_KEY) }),
+      transports: ['websocket', 'polling'],
+      reconnectionDelayMax: 10000
+    });
+    let first = true;
+    socket.on('connect', () => { if (!first) load(); first = false; }); // resync after a reconnect
+    socket.on('notification:new', () => load());
+    socket.on('notification:counts', () => load());
+    return () => { socket.removeAllListeners(); socket.disconnect(); };
+  }, [load]);
+
   useEffect(() => {
     if (!open) return undefined;
     const onDoc = (e) => { if (!root.current?.contains(e.target)) setOpen(false); };
@@ -59,6 +83,15 @@ export default function NotificationBell() {
   const badge = total > 0 ? total : state.unread;
 
   const go = (to) => { setOpen(false); navigate(to); };
+
+  const markAllRead = async () => {
+    try {
+      await markAllNotificationsRead();
+      setState((s) => ({ ...s, unread: 0, events: s.events.map((e) => ({ ...e, isRead: true })) }));
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
 
   const openEvent = async (n) => {
     if (!n.isRead) {
@@ -113,8 +146,11 @@ export default function NotificationBell() {
             })}
           </ul>
 
-          <div className="border-y border-line px-4 py-2.5">
+          <div className="flex items-center justify-between gap-2 border-y border-line px-4 py-2.5">
             <h2 className="text-sm font-semibold text-ink">Recent events</h2>
+            {state.unread > 0 && (
+              <button type="button" onClick={markAllRead} className="text-xs font-medium text-brand hover:underline">Mark all read</button>
+            )}
           </div>
           {state.failed && !state.events.length ? (
             <p className="px-4 py-6 text-center text-sm text-ink-3">Could not load notifications. Retrying shortly.</p>

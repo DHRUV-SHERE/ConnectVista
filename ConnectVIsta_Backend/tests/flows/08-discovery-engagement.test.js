@@ -129,7 +129,7 @@ describe('Flow 8: discovery, favourites, preferences, chat, reviews, analytics',
     it('defaults, partial update, validation, enforcement', async () => {
       const g = await api('GET', '/api/settings/notification-preferences', { token: A.token });
       assert.deepEqual(g.body.data.channels, { inApp: true, email: true, push: true, sms: false });
-      assert.deepEqual(g.body.data.categories, { booking: true, payment: true, review: true, promotion: false });
+      assert.deepEqual(g.body.data.categories, { booking: true, payment: true, review: true, chat: true, promotion: false });
       assert.deepEqual(g.body.data.locked, ['system', 'verification']);
       assert.equal((await api('PUT', '/api/settings/notification-preferences', { token: A.token, body: {} })).status, 400);
       assert.equal((await api('PUT', '/api/settings/notification-preferences', { token: A.token, body: { channels: { inApp: 'maybe' } } })).status, 400);

@@ -31,6 +31,12 @@ export const invoiceAPI = {
     }
   },
 
+  // Full detail of one invoice (charge breakdown, payments, timeline); seeker or provider owner only
+  getInvoice: async (invoiceId) => {
+    const response = await API.get(`/invoices/${invoiceId}`);
+    return response.data;
+  },
+
   // Seeker pays an online invoice: create a Razorpay order (or settle immediately when nothing is left to pay)
   createPaymentOrder: async (invoiceId) => {
     const response = await API.post(`/invoices/${invoiceId}/pay/order`);

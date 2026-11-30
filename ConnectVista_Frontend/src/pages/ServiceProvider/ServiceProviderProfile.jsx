@@ -10,6 +10,7 @@ import GoogleAddressSearch from "../../components/Common/GoogleAddressSearch";
 import ProfileCompleteness from "../../components/ServiceProvider/ProfileCompleteness";
 import ProfileGallery from "../../components/ServiceProvider/ProfileGallery";
 import ProfileHoursEditor from "../../components/ServiceProvider/ProfileHoursEditor";
+import TimeOffEditor from "../../components/ServiceProvider/TimeOffEditor";
 import { Button, Input, Textarea, Card, Badge, Tabs, PageHeader, Skeleton, EmptyState, Field } from "../../components/ui";
 
 const DEFAULT_SCHEDULE = {
@@ -268,8 +269,8 @@ const ServiceProviderProfile = () => {
   return (
     <div>
       <PageHeader
-        title="Business Profile"
-        description="Manage your business information and services"
+        title="Business profile"
+        description="Manage how your business appears to customers."
         actions={saveButton}
       />
 
@@ -439,6 +440,8 @@ const ServiceProviderProfile = () => {
                 onCopyAll={handleCopyToAll}
               />
             )}
+
+            {tab === "hours" && <TimeOffEditor />}
 
             {tab === "pricing" && (
               <div className="space-y-5">

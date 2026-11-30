@@ -75,6 +75,7 @@ export default function ServiceManagement() {
   const [selectedService, setSelectedService] = useState('');
   const [selectedSubServices, setSelectedSubServices] = useState([]);
   const [customService, setCustomService] = useState('');
+  const [customReview, setCustomReview] = useState(null); // { status, reviewNote } of a saved custom service
   const [hasCustomService, setHasCustomService] = useState(false);
   const [search, setSearch] = useState('');
   const query = useDebounced(search, 300);
@@ -95,6 +96,7 @@ export default function ServiceManagement() {
         if (ps.mainService?.name === 'other' && ps.customService) {
           setHasCustomService(true);
           setCustomService(ps.customService.name || '');
+          setCustomReview({ status: ps.customService.status, note: ps.customService.reviewNote });
         }
       }
     } catch (error) {
@@ -123,11 +125,11 @@ export default function ServiceManagement() {
 
   const handleSave = async () => {
     if (!selectedService && !hasCustomService) {
-      toast.error('Please select at least one service category');
+      toast.error('Select a primary category first');
       return;
     }
     if (hasCustomService && !customService.trim()) {
-      toast.error('Please describe your custom service');
+      toast.error('Enter a name for your custom service');
       return;
     }
     setSaving(true);
@@ -137,7 +139,7 @@ export default function ServiceManagement() {
         subServiceKeys: hasCustomService ? [] : selectedSubServices,
         customServiceName: hasCustomService ? customService : null,
       });
-      if (response.success) toast.success('Services updated successfully!');
+      if (response.success) toast.success('Services saved');
     } catch (error) {
       console.error('Failed to save services:', error);
       toast.error(error.message || 'Failed to save services');
@@ -166,7 +168,7 @@ export default function ServiceManagement() {
           <ArrowLeft size={16} aria-hidden="true" /> Back to profile
         </Link>
       }
-      title="Service management"
+      title="Services"
       description="Choose your primary category and the specializations you offer."
     />
   );
@@ -259,14 +261,21 @@ export default function ServiceManagement() {
           </label>
           {hasCustomService && (
             <Textarea
-              label="Describe your service"
-              placeholder="Describe your custom service in detail"
+              label="Service name"
+              maxLength={100}
+              placeholder="e.g. Drone repair"
               value={customService}
               onChange={(e) => setCustomService(e.target.value)}
               hint="Custom services are submitted for admin approval before customers can see them."
               wrapperClassName="mt-4"
-              rows={4}
+              rows={2}
             />
+          )}
+          {hasCustomService && customReview && (
+            <p className="mt-3 text-sm text-ink-2" role="status">
+              Status: <strong className="text-ink">{customReview.status === 'approved' ? 'Approved' : customReview.status === 'rejected' ? 'Not approved' : 'Waiting for admin review'}</strong>
+              {customReview.note ? ` - ${customReview.note}` : ''}
+            </p>
           )}
         </Card>
 

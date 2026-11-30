@@ -18,6 +18,9 @@ const bookingSchema = new mongoose.Schema({
     ref: 'Service',
     required: true
   },
+  // Denormalised display name (the Service document is often absent for catalog services)
+  serviceName: { type: String, trim: true, maxlength: 150 },
+  serviceCategory: { type: String, trim: true, maxlength: 100 },
   
   bookingDate: {
     type: Date,

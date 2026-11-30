@@ -41,7 +41,7 @@ Environment variables (all set in Render > Environment):
 | RAZORPAY_WEBHOOK_SECRET | secret you choose when creating the webhook |
 | GEMINI_API_KEY | server-side only (AI proxy) |
 | GOOGLE_MAPS_API_KEY | server-side Maps/geocoding key |
-| EMAIL_SERVICE, EMAIL_HOST, EMAIL_PORT, EMAIL_SECURE, EMAIL_USER, EMAIL_PASSWORD, EMAIL_FROM, EMAIL_FROM_NAME | SMTP settings (Gmail needs an app password) |
+| BREVO_API_KEY, EMAIL_FROM, EMAIL_FROM_NAME | Transactional email via Brevo's HTTP API (Render blocks SMTP). Create an API key in Brevo (SMTP & API -> API Keys) and verify the sender address you use as `EMAIL_FROM` under Senders & IP. SMTP vars (`EMAIL_HOST`, `EMAIL_USER`, `EMAIL_PASSWORD`) are only a local-dev fallback |
 | ENABLE_FIREBASE | `false` unless you use Firebase (then set the FIREBASE_* keys too) |
 
 After the first deploy, note the URL, e.g. `https://connectvista-backend.onrender.com`. The API base is that URL plus `/api`. Open `/api/health` to confirm it responds.

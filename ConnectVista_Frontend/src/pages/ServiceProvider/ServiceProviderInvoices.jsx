@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo, useCallback, memo } from 'react';
-import { Search, Download, Receipt, AlertTriangle, IndianRupee, FileText } from 'lucide-react';
+import { Search, Download, Eye, Receipt, AlertTriangle, IndianRupee, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { invoiceAPI } from '../../services/invoiceAPI';
 import { useSocket } from '../../contexts/SocketContext';
 import { Button, Card, Badge, Tabs, Skeleton, EmptyState, PageHeader, StatCard } from '../../components/ui';
+import InvoiceDetailModal from '../../components/Billing/InvoiceDetailModal';
 import { inr, fmtDate, downloadCSV } from '../../components/ServiceProvider/providerUtils';
 
 const FILTERS = [
@@ -19,7 +20,7 @@ const PayState = ({ inv }) => (isAwaiting(inv)
   ? <Badge tone="warning" dot>Awaiting seeker payment</Badge>
   : <Badge tone="success" dot>Paid</Badge>);
 
-const Row = memo(function Row({ inv, onDownload, busy }) {
+const Row = memo(function Row({ inv, onDownload, onView, busy }) {
   return (
     <tr className="border-t border-line hover:bg-surface-2/60">
       <td className="tnum py-3.5 pl-5 pr-3 font-medium text-ink">{inv.invoiceNumber}</td>
@@ -28,13 +29,16 @@ const Row = memo(function Row({ inv, onDownload, busy }) {
       <td className="px-3 py-3.5"><div className="flex flex-wrap gap-1.5"><Method m={inv.paymentMethod} /><PayState inv={inv} /></div></td>
       <td className="tnum px-3 py-3.5 text-right font-semibold text-ink">{inr(inv.grandTotal)}</td>
       <td className="py-3.5 pl-3 pr-5 text-right">
-        <Button size="sm" variant="secondary" loading={busy} iconLeft={<Download size={15} />} onClick={() => onDownload(inv)}>PDF</Button>
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="ghost" iconLeft={<Eye size={15} />} onClick={() => onView(inv)} aria-label={`View details of invoice ${inv.invoiceNumber}`}>View</Button>
+          <Button size="sm" variant="secondary" loading={busy} iconLeft={<Download size={15} />} onClick={() => onDownload(inv)}>PDF</Button>
+        </div>
       </td>
     </tr>
   );
 });
 
-const InvoiceCard = memo(function InvoiceCard({ inv, onDownload, busy }) {
+const InvoiceCard = memo(function InvoiceCard({ inv, onDownload, onView, busy }) {
   return (
     <li>
       <Card padding="sm" className="flex flex-col gap-3">
@@ -47,7 +51,10 @@ const InvoiceCard = memo(function InvoiceCard({ inv, onDownload, busy }) {
         </div>
         <div className="flex items-center justify-between gap-3">
           <p className="tnum font-display text-xl font-semibold text-ink">{inr(inv.grandTotal)}</p>
-          <Button size="sm" variant="secondary" loading={busy} iconLeft={<Download size={15} />} onClick={() => onDownload(inv)}>Download PDF</Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" iconLeft={<Eye size={15} />} onClick={() => onView(inv)} aria-label={`View details of invoice ${inv.invoiceNumber}`}>View</Button>
+            <Button size="sm" variant="secondary" loading={busy} iconLeft={<Download size={15} />} onClick={() => onDownload(inv)}>PDF</Button>
+          </div>
         </div>
       </Card>
     </li>
@@ -62,6 +69,7 @@ const ServiceProviderInvoices = () => {
   const [searchInput, setSearchInput] = useState('');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [viewing, setViewing] = useState(null);
   const { subscribe } = useSocket();
 
   const fetchInvoices = useCallback(async () => {
@@ -123,7 +131,10 @@ const ServiceProviderInvoices = () => {
     try {
       // jsPDF is only fetched when a PDF is actually requested
       const { generateInvoicePDF } = await import('../../utils/invoicePDF');
-      await generateInvoicePDF(invoice);
+      // the list row has no provider/customer contact details; use the detail endpoint (fall back to the row)
+      let full = invoice;
+      try { const res = await invoiceAPI.getInvoice(invoice._id); if (res.success) full = res.data; } catch { /* use the list row */ }
+      await generateInvoicePDF(full);
       toast.success('Invoice downloaded successfully', { id: toastId });
     } catch (e) {
       console.error('PDF Error:', e);
@@ -189,17 +200,19 @@ const ServiceProviderInvoices = () => {
                   <th scope="col" className="px-3 py-2.5">Date</th>
                   <th scope="col" className="px-3 py-2.5">Payment</th>
                   <th scope="col" className="px-3 py-2.5 text-right">Total</th>
-                  <th scope="col" className="py-2.5 pl-3 pr-5"><span className="sr-only">Download</span></th>
+                  <th scope="col" className="py-2.5 pl-3 pr-5"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody>{filtered.map((inv) => <Row key={inv._id} inv={inv} onDownload={downloadInvoice} busy={busyId === inv._id} />)}</tbody>
+              <tbody>{filtered.map((inv) => <Row key={inv._id} inv={inv} onDownload={downloadInvoice} onView={setViewing} busy={busyId === inv._id} />)}</tbody>
             </table>
           </Card>
           <ul className="flex flex-col gap-3 md:hidden">
-            {filtered.map((inv) => <InvoiceCard key={inv._id} inv={inv} onDownload={downloadInvoice} busy={busyId === inv._id} />)}
+            {filtered.map((inv) => <InvoiceCard key={inv._id} inv={inv} onDownload={downloadInvoice} onView={setViewing} busy={busyId === inv._id} />)}
           </ul>
         </>
       )}
+
+      <InvoiceDetailModal invoice={viewing} role="provider" onClose={() => setViewing(null)} />
     </div>
   );
 };

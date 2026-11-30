@@ -2,6 +2,7 @@ const GlobalSettings = require('../models/GlobalSettings');
 const User = require('../models/User');
 const ServiceProvider = require('../models/ServiceProvider');
 const ProviderSettings = require('../models/ProviderSettings');
+const Subscription = require('../models/Subscription');
 const catchAsync = require('../utils/catchAsync');
 
 /**
@@ -35,6 +36,15 @@ exports.getSettings = catchAsync(async (req, res) => {
     }
   }
 
+  let currentPlan = null;
+  let recentInvoices = [];
+  if (provider) {
+    const subs = await Subscription.find({ providerId: provider._id }).sort({ createdAt: -1 }).limit(5).lean();
+    const active = subs.find((s) => s.status === 'active' && (!s.endDate || new Date(s.endDate) > new Date()));
+    if (active) currentPlan = { plan: active.plan, amount: active.amount, duration: active.duration, endDate: active.endDate };
+    recentInvoices = subs.map((s) => ({ plan: s.plan, amount: s.amount, status: s.status === 'active' || s.status === 'expired' ? 'success' : s.status, createdAt: s.createdAt }));
+  }
+
   // Fetch global settings
   let globalSettings = await GlobalSettings.findOne();
   if (!globalSettings) {
@@ -51,9 +61,9 @@ exports.getSettings = catchAsync(async (req, res) => {
       provider: provider || {},
       settings: providerSettings || {},
       billing: {
-        currentPlan: provider?.currentPlan || null,
+        currentPlan,
         paymentMethod: null,
-        recentInvoices: []
+        recentInvoices
       },
       global: globalSettings
     }
@@ -62,7 +72,7 @@ exports.getSettings = catchAsync(async (req, res) => {
 
 const PREF_DEFAULTS = {
   channels: { inApp: true, email: true, push: true, sms: false },
-  categories: { booking: true, payment: true, review: true, promotion: false }
+  categories: { booking: true, payment: true, review: true, chat: true, promotion: false }
 };
 // 'system', 'verification' and 'admin' notifications are always delivered
 const PREF_LOCKED = ['system', 'verification'];

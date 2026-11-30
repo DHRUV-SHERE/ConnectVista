@@ -15,6 +15,10 @@ const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const pad = (n) => String(n).padStart(2, '0');
 const toDayString = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 
+const tzDayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+/** Calendar day (YYYY-MM-DD) of an instant in the reporting timezone, matching the $dateToString grouping. */
+const tzDayString = (d) => tzDayFormat.format(d);
+
 /** Map a YYYY-MM-DD day to the start of its bucket for the requested granularity. */
 const bucketKey = (day, granularity) => {
   if (granularity === 'day') return day;
@@ -30,7 +34,7 @@ const bucketKeys = (from, to, granularity) => {
   const keys = [];
   const seen = new Set();
   for (let t = from.getTime(); t <= to.getTime() + DAY_MS - 1; t += DAY_MS) {
-    const k = bucketKey(toDayString(new Date(t)), granularity);
+    const k = bucketKey(tzDayString(new Date(t)), granularity);
     if (!seen.has(k)) {
       seen.add(k);
       keys.push(k);

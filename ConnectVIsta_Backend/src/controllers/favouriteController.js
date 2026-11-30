@@ -2,11 +2,30 @@ const logger = require('../utils/logger');
 const FavoriteServiceProvider = require('../models/FavouriteServiceProvider');
 const ServiceProvider = require('../models/ServiceProvider');
 const ProviderService = require('../models/ProviderService');
+const ServiceSeeker = require('../models/ServiceSeeker');
+
+// Favourites are keyed by the ServiceSeeker id (the schema ref). Older rows were written with the User id:
+// move them over the first time that seeker is seen by this process.
+const migrated = new Set();
+const resolveSeekerId = async (req) => {
+  const seeker = await ServiceSeeker.findOne({ userId: req.user.id }).select('_id').lean();
+  if (!seeker) return req.user.id;
+  if (!migrated.has(req.user.id)) {
+    migrated.add(req.user.id);
+    try {
+      await FavoriteServiceProvider.updateMany({ seekerId: req.user.id }, { $set: { seekerId: seeker._id } });
+    } catch (err) {
+      // a duplicate (same provider saved under both ids): keep the new row, drop the legacy one
+      await FavoriteServiceProvider.deleteMany({ seekerId: req.user.id }).catch(() => {});
+    }
+  }
+  return seeker._id;
+};
 
 // Get all favorite providers for a seeker
 exports.getFavoriteProviders = async (req, res) => {
   try {
-    const seekerId = req.user.id;
+    const seekerId = await resolveSeekerId(req);
 
     const favorites = await FavoriteServiceProvider.find({ seekerId })
       .populate({
@@ -71,7 +90,7 @@ exports.getFavoriteProviders = async (req, res) => {
 // Add a provider to favorites
 exports.addFavoriteProvider = async (req, res) => {
   try {
-    const seekerId = req.user.id;
+    const seekerId = await resolveSeekerId(req);
     const { providerId } = req.body;
 
     if (!providerId) {
@@ -132,7 +151,7 @@ exports.addFavoriteProvider = async (req, res) => {
 // Remove a provider from favorites
 exports.removeFavoriteProvider = async (req, res) => {
   try {
-    const seekerId = req.user.id;
+    const seekerId = await resolveSeekerId(req);
     const { providerId } = req.params;
 
     if (!providerId) {
@@ -170,7 +189,7 @@ exports.removeFavoriteProvider = async (req, res) => {
 // Check if a provider is favorited
 exports.isFavorite = async (req, res) => {
   try {
-    const seekerId = req.user.id;
+    const seekerId = await resolveSeekerId(req);
     const { providerId } = req.params;
 
     const favorite = await FavoriteServiceProvider.findOne({
@@ -194,7 +213,7 @@ exports.isFavorite = async (req, res) => {
 // Get favorite status for multiple providers (bulk check)
 exports.getFavoriteStatuses = async (req, res) => {
   try {
-    const seekerId = req.user.id;
+    const seekerId = await resolveSeekerId(req);
     const { providerIds } = req.body;
 
     if (!providerIds || !Array.isArray(providerIds)) {

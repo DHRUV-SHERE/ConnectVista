@@ -31,6 +31,16 @@ export const walletAPI = {
     }
   },
 
+  // The provider's own payout requests
+  getPayouts: async () => {
+    try {
+      const response = await API.get('/wallet/payouts');
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { message: 'Failed to fetch payouts' };
+    }
+  },
+
   // Request payout
   requestPayout: async () => {
     try {

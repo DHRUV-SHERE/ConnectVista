@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Flag, MessageCircle, FileText } from 'lucide-react';
+import ReportModal from '../Common/ReportModal';
 import { Badge, Button, Modal, Textarea } from '../ui';
-import { STATUS, formatDate, formatTime } from './BookingsUtils';
+import { STATUS, formatDate, formatTime, contactOf } from './BookingsUtils';
+import BookingCharges from '../Billing/BookingCharges';
 
 const BY = { seeker: 'Customer', provider: 'You', admin: 'Admin', system: 'System' };
 
@@ -20,22 +23,43 @@ const Row = ({ label, children }) => (
 );
 
 /** Booking details with the statusHistory timeline. */
-export default function BookingDetailModal({ booking, onClose }) {
+export default function BookingDetailModal({ booking, onClose, onComplete }) {
+  const [reportTarget, setReportTarget] = useState(null);
   const history = booking?.statusHistory || [];
   const rr = booking?.rescheduleRequest;
   const s = booking ? STATUS[booking.status] || { label: booking.status, tone: 'neutral' } : null;
   return (
+    <>
     <Modal open={Boolean(booking)} onClose={onClose} title="Booking details" description={booking?.seekerId?.name ? `Customer: ${booking.seekerId.name}` : undefined} size="md"
-      footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      footer={<>
+        {booking?.seekerId?._id && <Button variant="ghost" className="mr-auto" iconLeft={<Flag size={15} aria-hidden="true" />} onClick={() => setReportTarget({ type: 'seeker', id: booking.seekerId._id })}>Report customer</Button>}
+        {booking && ['accepted', 'confirmed', 'in-progress'].includes(booking.status) && onComplete && (
+          <Button variant="secondary" iconLeft={<FileText size={15} aria-hidden="true" />} onClick={() => { onClose(); onComplete(booking); }}>Complete &amp; invoice</Button>
+        )}
+        {booking && ['completed', 'accepted', 'confirmed', 'in-progress'].includes(booking.status) && (
+          <Button as={Link} to={`/service-provider/chat/${booking._id}`} variant="soft" iconLeft={<MessageCircle size={15} aria-hidden="true" />}>Chat</Button>
+        )}
+        {booking?.status === 'completed' && (
+          <Button as={Link} to="/service-provider/invoices" variant="secondary" iconLeft={<FileText size={15} aria-hidden="true" />}>View invoice</Button>
+        )}
+        <Button variant="secondary" onClick={onClose}>Close</Button>
+      </>}>
       {booking && (
         <div className="flex flex-col gap-5">
           <dl className="flex flex-col gap-2.5">
             <Row label="Status"><Badge tone={s.tone} dot>{s.label}</Badge></Row>
+            {contactOf(booking.seekerId).phone && <Row label="Phone"><a className="text-brand hover:underline" href={`tel:${contactOf(booking.seekerId).phone}`}>{contactOf(booking.seekerId).phone}</a></Row>}
+            {contactOf(booking.seekerId).email && <Row label="Email"><a className="break-all text-brand hover:underline" href={`mailto:${contactOf(booking.seekerId).email}`}>{contactOf(booking.seekerId).email}</a></Row>}
+            {booking.serviceAddress?.street && <Row label="Address">{[booking.serviceAddress.street, booking.serviceAddress.city, booking.serviceAddress.state, booking.serviceAddress.pinCode].filter(Boolean).join(', ')}</Row>}
             <Row label="Schedule">{formatDate(booking.bookingDate)}{booking.bookingTime ? `, ${formatTime(booking.bookingTime)}` : ''}</Row>
-            <Row label="Amount">{'₹'}{booking.totalPrice}</Row>
             {booking.additionalNote && <Row label="Customer note">{booking.additionalNote}</Row>}
             {booking.cancellationReason && <Row label="Cancel reason">{booking.cancellationReason}</Row>}
           </dl>
+
+          <section aria-label="Charges">
+            <h3 className="mb-2 text-sm font-semibold text-ink">Charges</h3>
+            <BookingCharges booking={booking} role="provider" />
+          </section>
 
           {rr && (
             <section aria-label="Reschedule request" className="rounded-card border border-line bg-surface-2 p-3 text-sm">
@@ -74,6 +98,8 @@ export default function BookingDetailModal({ booking, onClose }) {
         </div>
       )}
     </Modal>
+    <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
+    </>
   );
 }
 

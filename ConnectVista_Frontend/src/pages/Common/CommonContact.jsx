@@ -11,7 +11,7 @@ import { Button, Card, Input, Textarea } from "../../components/ui";
 const methods = [
   { icon: MapPin, title: "Address", lines: ["Naroda, Ahmedabad", "Gujarat - 382330, India"] },
   { icon: Phone, title: "Phone", lines: ["+91 93168 46548"], href: "tel:+919316846548" },
-  { icon: Mail, title: "Email", lines: ["support.connectvista@gmail.com"], href: "mailto:support.connectvista@gmail.com" },
+  { icon: Mail, title: "Email", lines: ["info.hexcodebreaker@gmail.com"], href: "mailto:info.hexcodebreaker@gmail.com" },
   { icon: Clock, title: "Business hours", lines: ["Monday - Saturday: 9AM - 6PM", "Sunday: Closed"] },
 ];
 

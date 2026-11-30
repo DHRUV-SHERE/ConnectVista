@@ -29,7 +29,7 @@ const fileFilter = (req, file, cb) => {
 const uploadBusinessImages = multer({
   storage: storage,
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
+    fileSize: (parseInt(process.env.MAX_UPLOAD_MB, 10) || 5) * 1024 * 1024, // MAX_UPLOAD_MB (default 5)
   },
   fileFilter: fileFilter
 });

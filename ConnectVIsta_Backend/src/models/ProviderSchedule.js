@@ -63,7 +63,16 @@ const providerScheduleSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
-  
+
+  // Whole days the provider is not taking bookings (holidays / leave), 'YYYY-MM-DD' in IST
+  timeOff: {
+    type: [{
+      date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+      reason: { type: String, trim: true, maxlength: 120 }
+    }],
+    default: []
+  },
+
   // Timestamps
   createdAt: {
     type: Date,

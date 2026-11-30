@@ -1,6 +1,6 @@
 import { Outlet } from "react-router-dom";
 import UserNavbar from "../components/User/UserNavbar";
-import Footer from "../components/Footer";
+import Footer from "../components/User/AppFooter";
 import PageTransitionLoader from "../components/PageTransitionLoader";
 
 const Layout = () => {
@@ -15,7 +15,7 @@ const Layout = () => {
           <Outlet />
         </PageTransitionLoader>
       </main>
-      <div className="pb-16 md:pb-0">
+      <div className="pb-16 lg:pb-0">
         <Footer />
       </div>
     </div>

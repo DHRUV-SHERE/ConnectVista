@@ -130,7 +130,7 @@ const getServicesWithPriceRange = async (req, res) => {
 
     // Combine categories with price data - match by name instead of id
     const servicesWithPrices = categories.map(category => {
-      const priceData = priceMap[category.name] || { minPrice: 0, maxPrice: 0, providerCount: 0 };
+      const priceData = priceMap[category.id] || priceMap[category.name] || { minPrice: 0, maxPrice: 0, providerCount: 0 };
 
       // Format price range
       let formattedPrice = 'Prices vary';
@@ -621,8 +621,10 @@ const getProviderDetails = async (req, res) => {
         responseTime: formatResponseTime(provider.schedule.responseTime),
         serviceAreaRadius: provider.schedule.serviceAreaRadius,
         isAvailable: provider.schedule.isAvailable,
-        weeklySchedule: provider.schedule.weeklySchedule
+        weeklySchedule: provider.schedule.weeklySchedule,
+        timeOff: (provider.schedule.timeOff || []).map((d) => d.date).filter((d) => d >= require('../utils/slots').todayKeyIST()).sort()
       } : {
+        timeOff: [],
         responseTime: 'Within 2 hours',
         serviceAreaRadius: 10,
         isAvailable: true,

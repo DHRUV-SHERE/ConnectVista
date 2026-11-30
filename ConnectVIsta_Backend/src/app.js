@@ -14,12 +14,14 @@ const logger = require('./utils/logger');
 const swaggerSpec = require('./config/swagger');
 const { corsOptions, sanitizeRequest, globalLimiter } = require('./middleware/security');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
+const requestId = require('./middleware/requestId');
 
 const app = express();
 
 // Render / Vercel / any reverse proxy: trust the first hop so req.ip & rate limits use the real client IP
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use(requestId);
 
 /* ---------------------------- Health (before everything) ---------------------------- */
 // Lightweight liveness probe for Render (no DB hit)
@@ -58,9 +60,10 @@ app.use(
 app.use(cors(corsOptions));
 app.use(compression());
 
+morgan.token('id', (req) => req.id);
 if (process.env.NODE_ENV !== 'test') {
   app.use(
-    morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
+    morgan(process.env.NODE_ENV === 'production' ? ':id :remote-addr ":method :url" :status :res[content-length] - :response-time ms' : ':id :method :url :status :response-time ms', {
       stream: { write: (msg) => logger.info(msg.trim()) },
       skip: (req) => req.path === '/healthz' || req.path === '/api/health'
     })
@@ -105,6 +108,7 @@ app.use('/api/favorites', require('./routes/favouriteRoutes'));
 app.use('/api/contact', require('./routes/contactRoutes'));
 app.use('/api/support', require('./routes/supportRoutes'));
 app.use('/api/payments', require('./routes/paymentRoutes'));
+app.use('/api/reports', require('./routes/reportRoutes'));
 app.use('/api/ai', require('./routes/aiRoutes'));
 
 // 404 (Express 5: app.use without a path matches everything that fell through)

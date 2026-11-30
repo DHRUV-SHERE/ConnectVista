@@ -38,6 +38,7 @@ const userSchema = new mongoose.Schema({
   lastLogin: {
     type: Date
   },
+  deletedAt: { type: Date },
   // Bumped on "logout all devices": access tokens carry the version they were issued under
   tokenVersion: {
     type: Number,
@@ -54,9 +55,14 @@ const userSchema = new mongoose.Schema({
       booking: { type: Boolean, default: true },
       payment: { type: Boolean, default: true },
       review: { type: Boolean, default: true },
+      chat: { type: Boolean, default: true },
       promotion: { type: Boolean, default: false }
     }
   },
+  // E-mail change in progress: the login e-mail only changes after the link sent to pendingEmail is opened
+  pendingEmail: { type: String, lowercase: true, trim: true },
+  emailChangeToken: { type: String, select: false },
+  emailChangeExpires: { type: Date, select: false },
   resetPasswordToken: { type: String, select: false },
   resetPasswordExpires: { type: Date, select: false },
   createdAt: {
@@ -101,6 +107,7 @@ userSchema.index({ role: 1, isActive: 1, createdAt: -1 });
 userSchema.index({ phone: 1 });
 userSchema.index({ email: 1, createdAt: -1 });
 userSchema.index({ resetPasswordToken: 1 }, { sparse: true });
+userSchema.index({ emailChangeToken: 1 }, { sparse: true });
 
 const User = mongoose.model('User', userSchema);
 module.exports = User;

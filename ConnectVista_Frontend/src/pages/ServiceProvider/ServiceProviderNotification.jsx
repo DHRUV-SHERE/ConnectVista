@@ -3,6 +3,7 @@ import { useState, useMemo, useEffect, useCallback, memo } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { notificationAPI } from '../../services/notificationAPI';
+import { settingsAPI } from '../../services/settingsAPI';
 import { useSocket } from '../../contexts/SocketContext';
 import { Button, Badge, Card, Tabs, PageHeader, Skeleton, EmptyState, cx } from '../../components/ui';
 
@@ -12,6 +13,7 @@ const getCategoryIcon = (category, type) => {
     case 'payment': return DollarSign;
     case 'verification': return Shield;
     case 'review': return Star;
+    case 'chat': return MessageSquare;
     case 'promotion': return TrendingUp;
     default:
       if (type === 'success') return UserCheck;
@@ -25,6 +27,7 @@ const categoryTone = {
   review: 'warning',
   payment: 'success',
   verification: 'neutral',
+  chat: 'brand',
   system: 'neutral',
 };
 
@@ -81,11 +84,11 @@ const NotificationItem = memo(function NotificationItem({ notification, onRead, 
               size="sm"
               onClick={() => unread && onRead(notification._id)}
             >
-              View Details
+              View details
             </Button>
           )}
           {unread && (
-            <Button size="sm" variant="secondary" onClick={() => onRead(notification._id)}>Mark as Read</Button>
+            <Button size="sm" variant="secondary" onClick={() => onRead(notification._id)}>Mark as read</Button>
           )}
           <Button
             size="sm"
@@ -104,12 +107,10 @@ const NotificationItem = memo(function NotificationItem({ notification, onRead, 
 });
 
 const PREFS = [
-  { key: 'newBookings', icon: Calendar, title: 'New Bookings', desc: 'Get notified when you receive new booking requests' },
-  { key: 'newReviews', icon: Star, title: 'Reviews & Ratings', desc: 'Get notified about new reviews and ratings' },
-  { key: 'messages', icon: MessageSquare, title: 'Customer Messages', desc: 'Get notified when customers send you messages' },
-  { key: 'payments', icon: DollarSign, title: 'Payment Updates', desc: 'Get notified about payments and invoices' },
-  { key: 'analytics', icon: TrendingUp, title: 'Analytics Reports', desc: 'Weekly reports about your business performance' },
-  { key: 'alerts', icon: AlertCircle, title: 'Important Alerts', desc: 'Urgent notifications and system alerts' },
+  { key: 'booking', icon: Calendar, title: 'Bookings', desc: 'New requests, confirmations, cancellations and reschedules' },
+  { key: 'payment', icon: DollarSign, title: 'Payments & payouts', desc: 'Payments received, payout updates and invoices' },
+  { key: 'review', icon: Star, title: 'Reviews & ratings', desc: 'When a customer reviews your work' },
+  { key: 'promotion', icon: TrendingUp, title: 'Tips & promotions', desc: 'Product news and offers for your business' },
 ];
 
 const Notifications = () => {
@@ -119,32 +120,22 @@ const Notifications = () => {
   const [activeFilter, setActiveFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
-  const { subscribe, unreadCount, setInitialCounts } = useSocket();
+  const { subscribe, unreadCount, categoryCounts, setInitialCounts, refreshCounts } = useSocket();
 
-  // Mark all as read when visiting this page
-  useEffect(() => {
-    const markAll = async () => {
-      try {
-        const response = await notificationAPI.markAllAsRead();
-        if (response.success) {
-          setInitialCounts({ total: 0, booking: 0, review: 0, payment: 0, system: 0, verification: 0, promotion: 0 });
-        }
-      } catch (err) {
-        console.error('Error marking all as read on mount:', err);
-      }
-    };
-    if (unreadCount > 0) markAll();
-  }, [unreadCount, setInitialCounts]);
+  const [prefs, setPrefs] = useState(null);
+  const [prefsError, setPrefsError] = useState(false);
 
-  const [notificationSettings, setNotificationSettings] = useState({
-    newBookings: true,
-    newReviews: true,
-    messages: true,
-    payments: true,
-    analytics: false,
-    alerts: true,
-    promotions: false,
-  });
+  const loadPrefs = useCallback(async () => {
+    try {
+      setPrefsError(false);
+      const res = await settingsAPI.getNotificationPreferences();
+      if (res.success) setPrefs(res.data); else setPrefsError(true);
+    } catch {
+      setPrefsError(true);
+    }
+  }, []);
+
+  useEffect(() => { loadPrefs(); }, [loadPrefs]);
 
   const fetchNotifications = useCallback(async () => {
     try {
@@ -170,31 +161,18 @@ const Notifications = () => {
     }
   }, [page, activeFilter]);
 
-  const fetchUnreadCount = useCallback(async () => {
-    try {
-      const response = await notificationAPI.getUnreadCount();
-      if (response.success) setInitialCounts({ total: response.data.unreadCount });
-    } catch (err) {
-      console.error('Error fetching unread count:', err);
-    }
-  }, [setInitialCounts]);
-
   useEffect(() => {
     fetchNotifications();
-    fetchUnreadCount();
-  }, [fetchNotifications, fetchUnreadCount]);
+    refreshCounts();
+  }, [fetchNotifications, refreshCounts]);
 
   useEffect(() => {
-    const unsubscribeNew = subscribe('booking:new', () => {
-      toast.success('New booking request received!', { duration: 5000 });
-      fetchNotifications();
-    });
-    const unsubscribeCancelled = subscribe('booking:cancelled', () => {
-      fetchNotifications();
-    });
+    // a live notification or a reconnect: refetch the current page (the toast comes from SocketContext)
+    const offNew = subscribe('notification:new', () => fetchNotifications());
+    const offResync = subscribe('socket:reconnected', () => fetchNotifications());
     return () => {
-      unsubscribeNew();
-      unsubscribeCancelled();
+      offNew();
+      offResync();
     };
   }, [subscribe, fetchNotifications]);
 
@@ -234,15 +212,30 @@ const Notifications = () => {
     }
   }, []);
 
-  const toggleSetting = (setting) => {
-    setNotificationSettings((prev) => ({ ...prev, [setting]: !prev[setting] }));
+  // optimistic toggle, rolled back if the save fails
+  const toggleSetting = async (key) => {
+    if (!prefs) return;
+    const previous = prefs;
+    const value = !prefs.categories?.[key];
+    setPrefs({ ...prefs, categories: { ...prefs.categories, [key]: value } });
+    try {
+      const res = await settingsAPI.updateNotificationPreferences({ categories: { [key]: value } });
+      if (res.success) setPrefs(res.data);
+      toast.success('Notification preferences saved');
+    } catch (err) {
+      setPrefs(previous);
+      toast.error(err.response?.data?.message || 'Could not save preferences');
+    }
   };
 
+  // counts are unread totals from the server, so they stay correct across pages
   const tabs = [
-    { id: 'all', label: 'All', count: pagination?.total || notifications.length },
+    { id: 'all', label: 'All' },
     { id: 'unread', label: 'Unread', count: unreadCount },
-    { id: 'booking', label: 'Bookings', count: notifications.filter((n) => n.category === 'booking').length },
-    { id: 'payment', label: 'Payments', count: notifications.filter((n) => n.category === 'payment').length },
+    { id: 'booking', label: 'Bookings', count: categoryCounts?.booking },
+    { id: 'payment', label: 'Payments', count: categoryCounts?.payment },
+    { id: 'review', label: 'Reviews', count: categoryCounts?.review },
+    { id: 'chat', label: 'Messages' },
   ];
 
   const groups = useMemo(() => {
@@ -259,14 +252,14 @@ const Notifications = () => {
     <div>
       <PageHeader
         title="Notifications"
-        description="Stay updated with your business activities and customer interactions"
+        description="Bookings, payments, reviews and updates about your business."
         actions={
           <>
             <Button variant="secondary" onClick={fetchNotifications} disabled={loading} iconLeft={<RefreshCw size={16} className={loading ? 'animate-spin' : ''} />}>
               Refresh
             </Button>
             {unreadCount > 0 && (
-              <Button onClick={markAllAsRead} iconLeft={<Check size={16} />}>Mark All as Read</Button>
+              <Button onClick={markAllAsRead} iconLeft={<Check size={16} />}>Mark all as read</Button>
             )}
           </>
         }
@@ -339,36 +332,51 @@ const Notifications = () => {
           <Card padding="none" className="h-fit">
             <div className="flex items-center gap-2 border-b border-line px-5 py-4">
               <Settings size={18} className="text-ink-3" aria-hidden="true" />
-              <h2 id="notif-prefs" className="text-h3 font-semibold text-ink">Notification Preferences</h2>
+              <h2 id="notif-prefs" className="text-h3 font-semibold text-ink">Notification preferences</h2>
             </div>
-            <ul className="divide-y divide-line">
-              {PREFS.map(({ key, icon, title, desc }) => {
-                const Icon = icon;
-                const on = notificationSettings[key];
-                return (
-                  <li key={key} className="flex items-center gap-3 px-5 py-4">
-                    <Icon size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-ink">{title}</p>
-                      <p className="text-xs text-ink-3">{desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={on}
-                      aria-label={title}
-                      onClick={() => toggleSetting(key)}
-                      className={cx(
-                        'relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                        on ? 'bg-brand-solid' : 'bg-line-strong'
-                      )}
-                    >
-                      <span className={cx('absolute top-0.5 left-0.5 size-5 rounded-full bg-surface shadow-sm transition-transform', on && 'translate-x-5')} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            {prefsError ? (
+              <div className="p-5 text-sm text-ink-2">
+                <p>Could not load your preferences.</p>
+                <Button size="sm" variant="secondary" className="mt-3" iconLeft={<RefreshCw size={14} />} onClick={loadPrefs}>Retry</Button>
+              </div>
+            ) : !prefs ? (
+              <div className="space-y-4 p-5" aria-busy="true">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+            ) : (
+              <>
+                <ul className="divide-y divide-line">
+                  {PREFS.map(({ key, icon, title, desc }) => {
+                    const Icon = icon;
+                    const on = !!prefs.categories?.[key];
+                    return (
+                      <li key={key} className="flex items-center gap-3 px-5 py-4">
+                        <Icon size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-ink">{title}</p>
+                          <p className="text-xs text-ink-3">{desc}</p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          aria-label={title}
+                          onClick={() => toggleSetting(key)}
+                          className={cx(
+                            'relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                            on ? 'bg-brand-solid' : 'bg-line-strong'
+                          )}
+                        >
+                          <span className={cx('absolute top-0.5 left-0.5 size-5 rounded-full bg-surface shadow-sm transition-transform', on && 'translate-x-5')} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="border-t border-line px-5 py-3 text-xs text-ink-3">
+                  System and verification updates are always delivered. Manage email and push channels in{' '}
+                  <Link to="/service-provider/settings" className="font-medium text-brand underline-offset-2 hover:underline">Settings</Link>.
+                </p>
+              </>
+            )}
           </Card>
         </aside>
       </div>

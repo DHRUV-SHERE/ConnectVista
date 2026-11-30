@@ -1,3 +1,4 @@
+import SEO from "../../components/SEO";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { AlertCircle, GitCompareArrows, List, Map as MapIcon, RotateCcw, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
@@ -195,6 +196,7 @@ const UserExplore = () => {
   if (!categoryId) {
     return (
       <div className="container-page py-6 sm:py-10">
+        <SEO title="Providers" noindex />
         <PageHeader
           title={serviceName ? `Results for "${serviceName}"` : "Explore providers"}
           description="Choose a service to see verified providers near you."
@@ -253,6 +255,7 @@ const UserExplore = () => {
 
   return (
     <div className="container-page py-6 pb-28 sm:py-10 sm:pb-28">
+        <SEO title="Providers" noindex />
       <PageHeader
         breadcrumb={<Link to="/user/services" className="hover:text-brand hover:underline">All services</Link>}
         title={serviceName || "Service providers"}
@@ -364,7 +367,7 @@ const UserExplore = () => {
       )}
 
       {compare.length > 0 && (
-        <div className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3 shadow-lg md:bottom-5">
+        <div className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3 shadow-lg lg:bottom-5">
           <p className="min-w-0 truncate text-sm text-ink-2">
             <span className="tnum font-semibold text-ink">{compare.length}</span> of {MAX_COMPARE} selected
           </p>

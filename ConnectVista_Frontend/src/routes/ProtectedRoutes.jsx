@@ -1,4 +1,5 @@
 "use client";
+import Spinner from '../components/ui/Spinner';
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -9,8 +10,8 @@ const ProtectedRoute = ({ children, allowedRoles = [], checkVerification = false
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
+      <div className="flex min-h-screen items-center justify-center bg-bg text-brand">
+        <Spinner size="lg" label="Loading your account" />
       </div>
     );
   }

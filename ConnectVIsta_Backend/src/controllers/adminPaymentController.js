@@ -1,13 +1,16 @@
 /**
  * Admin: refunds for captured payments that could not be applied, and provider payout processing.
  */
+const mongoose = require('mongoose');
 const Payment = require('../models/Payment');
+const Invoice = require('../models/Invoice');
+const { buildInvoiceDetail } = require('../services/invoiceDetail');
 const PayoutRequest = require('../models/PayoutRequest');
 const ServiceProvider = require('../models/ServiceProvider');
 const WalletTransaction = require('../models/WalletTransaction');
 const catchAsync = require('../utils/catchAsync');
 const logger = require('../utils/logger');
-const { parsePagination } = require('../utils/pagination');
+const { escapeRegex, parsePagination } = require('../utils/pagination');
 const { applyDateRange, buildPagination } = require('../utils/dateRange');
 const { createNotification } = require('../services/notificationService');
 const paymentService = require('../services/paymentService');
@@ -98,6 +101,22 @@ exports.listPayouts = catchAsync(async (req, res) => {
     summary: totals.reduce((acc, t) => ({ ...acc, [t._id]: { count: t.count, amount: t.amount } }), {}),
     pagination: buildPagination(total, page, limit)
   });
+});
+
+/**
+ * GET /api/admin/payouts/:id -> the payout plus the provider's wallet / bank snapshot and ledger rows.
+ */
+exports.getPayout = catchAsync(async (req, res) => {
+  const payout = await PayoutRequest.findById(req.params.id)
+    .populate('providerId', 'name businessName phone walletBalance pendingEarnings totalEarnings bankDetails userId')
+    .populate('processedBy', 'email')
+    .lean();
+  if (!payout) return res.status(404).json({ success: false, message: 'Payout request not found' });
+  const ledger = await WalletTransaction.find({ providerId: payout.providerId?._id, type: { $in: ['payout', 'payout_reversal'] } })
+    .sort({ createdAt: -1 })
+    .limit(10)
+    .lean();
+  res.json({ success: true, data: { ...payout, ledger } });
 });
 
 const FROM_STATES = { processing: ['pending'], completed: ['pending', 'processing'], failed: ['pending', 'processing'] };
@@ -191,4 +210,111 @@ exports.updatePayout = catchAsync(async (req, res) => {
   }
 
   res.json({ success: true, message: `Payout marked ${target}`, data: payout });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+/* Invoices and payments (read-only views)                                                     */
+/* ------------------------------------------------------------------------------------------ */
+
+
+/**
+ * GET /api/admin/invoices?status=pending|paid|failed|refunded&method=cash|online&providerId&search&from&to&page&limit
+ * `search` matches the invoice number (prefix / substring, case-insensitive).
+ */
+exports.listInvoices = catchAsync(async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+  const filter = {};
+  if (['pending', 'paid', 'failed', 'refunded'].includes(req.query.status)) filter.paymentStatus = req.query.status;
+  if (['cash', 'online'].includes(req.query.method)) filter.paymentMethod = req.query.method;
+  if (req.query.providerId) {
+    if (!OBJECT_ID.test(String(req.query.providerId))) {
+      return res.status(400).json({ success: false, message: 'Invalid providerId' });
+    }
+    filter.providerId = new mongoose.Types.ObjectId(req.query.providerId); // aggregate does not auto-cast
+  }
+  if (req.query.search && String(req.query.search).trim()) {
+    filter.invoiceNumber = { $regex: escapeRegex(String(req.query.search).trim().slice(0, 40)), $options: 'i' };
+  }
+  applyDateRange(filter, req.query, 'createdAt');
+
+  const [invoices, total, sums] = await Promise.all([
+    Invoice.find(filter)
+      .populate('providerId', 'name businessName')
+      .populate('seekerId', 'name')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Invoice.countDocuments(filter),
+    Invoice.aggregate([
+      { $match: filter },
+      { $group: { _id: null, gross: { $sum: '$grandTotal' }, fees: { $sum: '$platformFee' } } }
+    ])
+  ]);
+
+  res.json({
+    success: true,
+    data: invoices,
+    summary: { gross: sums[0]?.gross || 0, platformFees: sums[0]?.fees || 0 },
+    pagination: buildPagination(total, page, limit)
+  });
+});
+
+/** GET /api/admin/invoices/:id -> same shape as GET /api/invoices/:id (audience admin, includes gateway ids). */
+exports.getInvoice = catchAsync(async (req, res) => {
+  const data = await buildInvoiceDetail(req.params.id, {}, 'admin');
+  if (!data) return res.status(404).json({ success: false, message: 'Invoice not found' });
+  res.json({ success: true, data });
+});
+
+/**
+ * GET /api/admin/payments?type=booking|invoice|wallet_topup|subscription&status=success|failed|pending
+ *     &refund=required|refunded&search=<razorpay order/payment id>&from&to&page&limit
+ */
+exports.listPayments = catchAsync(async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 100 });
+  const filter = {};
+  if (['booking', 'invoice', 'wallet_topup', 'subscription'].includes(req.query.type)) filter.type = req.query.type;
+  if (['success', 'failed', 'pending'].includes(req.query.status)) filter.status = req.query.status;
+  if (req.query.refund === 'required') filter.refundRequired = true;
+  else if (req.query.refund === 'refunded') filter.refundStatus = 'refunded';
+  if (req.query.search && String(req.query.search).trim()) {
+    const rx = { $regex: escapeRegex(String(req.query.search).trim().slice(0, 60)), $options: 'i' };
+    filter.$or = [{ razorpayPaymentId: rx }, { razorpayOrderId: rx }];
+  }
+  applyDateRange(filter, req.query, 'createdAt');
+
+  const [payments, total, sums] = await Promise.all([
+    Payment.find(filter)
+      .populate('userId', 'email phone')
+      .select('-razorpaySignature')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Payment.countDocuments(filter),
+    Payment.aggregate([
+      { $match: { ...filter, status: 'success' } },
+      { $group: { _id: null, captured: { $sum: '$amount' } } }
+    ])
+  ]);
+
+  res.json({
+    success: true,
+    data: payments,
+    summary: { captured: sums[0]?.captured || 0 },
+    pagination: buildPagination(total, page, limit)
+  });
+});
+
+/** GET /api/admin/payments/:id -> the payment plus its invoice / booking references. */
+exports.getPayment = catchAsync(async (req, res) => {
+  const payment = await Payment.findById(req.params.id)
+    .populate('userId', 'email phone role')
+    .populate('refundedBy', 'email')
+    .populate('invoiceId', 'invoiceNumber grandTotal paymentStatus paymentMethod')
+    .select('-razorpaySignature')
+    .lean();
+  if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
+  res.json({ success: true, data: payment });
 });

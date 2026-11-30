@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, ShieldCheck, CalendarCheck, IndianRupee, MessageSquare, LifeBuoy,
-  Settings, CreditCard, Wrench, Star,
+  Settings, CreditCard, Wrench, Star, Receipt, Landmark, Flag, ScrollText, ListPlus, Megaphone,
 } from 'lucide-react';
 
 export const NAV_GROUPS = [
@@ -20,8 +20,11 @@ export const NAV_GROUPS = [
     items: [
       { icon: CalendarCheck, label: 'Bookings', path: '/admin/bookings' },
       { icon: IndianRupee, label: 'Revenue', path: '/admin/revenue' },
+      { icon: Receipt, label: 'Payments', path: '/admin/payments' },
+      { icon: Landmark, label: 'Payouts', path: '/admin/payouts' },
       { icon: CreditCard, label: 'Subscriptions', path: '/admin/subscriptions' },
       { icon: Wrench, label: 'Services', path: '/admin/services' },
+      { icon: ListPlus, label: 'Service requests', path: '/admin/service-requests' },
       { icon: Star, label: 'Reviews', path: '/admin/reviews' },
     ],
   },
@@ -30,11 +33,16 @@ export const NAV_GROUPS = [
     items: [
       { icon: MessageSquare, label: 'Contacts', path: '/admin/contacts' },
       { icon: LifeBuoy, label: 'Support Requests', path: '/admin/support' },
+      { icon: Flag, label: 'Reports', path: '/admin/reports' },
+      { icon: Megaphone, label: 'Announcements', path: '/admin/broadcast' },
     ],
   },
   {
     label: 'System',
-    items: [{ icon: Settings, label: 'Settings', path: '/admin/settings' }],
+    items: [
+      { icon: ScrollText, label: 'Audit log', path: '/admin/audit-log' },
+      { icon: Settings, label: 'Settings', path: '/admin/settings' },
+    ],
   },
 ];
 

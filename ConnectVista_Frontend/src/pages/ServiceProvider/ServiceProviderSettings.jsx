@@ -5,6 +5,8 @@ import toast from 'react-hot-toast';
 import { settingsAPI } from '../../services/settingsAPI';
 import { walletAPI } from '../../services/walletAPI';
 import { clearSession } from '../../services/api';
+import { SessionsList, ChangeEmailForm, DataAndDeletion } from '../../components/Common/AccountSections';
+import { validateBank } from '../../components/ServiceProvider/providerUtils';
 import { useModal } from '../../contexts/ModalContext';
 import { Button, Input, Select, Card, Badge, Tabs, PageHeader, Skeleton, EmptyState, cx } from '../../components/ui';
 
@@ -124,6 +126,7 @@ const Settings = () => {
   const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsError, setPrefsError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [bankErrors, setBankErrors] = useState({});
 
   const [profileData, setProfileData] = useState({
     name: '',
@@ -164,7 +167,7 @@ const Settings = () => {
           phone: user?.phone || '',
           businessName: provider?.businessName || '',
           businessLocation: provider?.businessAddress?.street || '',
-          businessRegistration: provider?.businessRegistration || 'BRN-123456789',
+          businessRegistration: provider?.businessRegistration || '',
         });
         setBillingInfo({
           currentPlan: billing?.currentPlan || null,
@@ -187,11 +190,14 @@ const Settings = () => {
   }, [loadSettings, loadBankDetails]);
 
   const handleBankSave = async () => {
+    const errs = validateBank(bankDetails);
+    setBankErrors(errs);
+    if (Object.keys(errs).length) return;
     try {
       setSaveLoading(true);
       const response = await walletAPI.updateBankDetails(bankDetails);
       if (response.success) {
-        toast.success('Bank details updated successfully!');
+        toast.success('Bank details saved');
       }
     } catch (error) {
       toast.error(error.message || 'Failed to update bank details');
@@ -201,11 +207,13 @@ const Settings = () => {
   };
 
   const handleSave = async () => {
+    if ((profileData.name || '').trim().length < 2) { toast.error('Enter the business owner name (at least 2 characters).'); return; }
+    if (profileData.phone && !/^[0-9+\-\s]{10,15}$/.test(profileData.phone.trim())) { toast.error('Enter a valid phone number.'); return; }
     try {
       setProfileSaving(true);
       const response = await settingsAPI.updateProfile(profileData);
       if (response.success) {
-        toast.success('Profile updated successfully!');
+        toast.success('Profile updated');
       }
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to update profile');
@@ -215,6 +223,8 @@ const Settings = () => {
   };
 
   const handlePasswordChange = async () => {
+    if (!passwordData.currentPassword) { toast.error('Enter your current password.'); return; }
+    if (passwordData.newPassword.length < 6) { toast.error('The new password must be at least 6 characters.'); return; }
     if (passwordData.newPassword !== passwordData.confirmPassword) {
       toast.error('New passwords do not match');
       return;
@@ -226,7 +236,7 @@ const Settings = () => {
         newPassword: passwordData.newPassword,
       });
       if (response.success) {
-        toast.success('Password updated successfully!');
+        toast.success('Password updated');
         setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
       }
     } catch (error) {
@@ -287,30 +297,13 @@ const Settings = () => {
     window.location.assign('/login');
   };
 
-  const handleDownloadData = async () => {
-    try {
-      const response = await settingsAPI.downloadData();
-      const blob = new Blob([JSON.stringify(response, null, 2)], { type: 'application/json' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `connectvista-data-${new Date().toISOString().split('T')[0]}.json`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      toast.success('Data downloaded successfully');
-    } catch {
-      toast.error('Failed to download data');
-    }
-  };
-
   const setProfile = (k) => (e) => setProfileData({ ...profileData, [k]: e.target.value });
   const setPassword = (k) => (e) => setPasswordData({ ...passwordData, [k]: e.target.value });
-  const setBank = (k, fn) => (e) => setBankDetails({ ...bankDetails, [k]: fn ? fn(e.target.value) : e.target.value });
+  const setBank = (k, fn) => (e) => { setBankDetails({ ...bankDetails, [k]: fn ? fn(e.target.value) : e.target.value }); setBankErrors((er) => ({ ...er, [k]: undefined })); };
 
   return (
     <div>
-      <PageHeader title="Account Settings" description="Manage your account, security, and privacy settings" />
+      <PageHeader title="Settings" description="Manage your account, security, notifications and payouts." />
 
       {loading ? (
         <SettingsSkeleton />
@@ -327,41 +320,38 @@ const Settings = () => {
 
           <div className="max-w-3xl">
             {tab === 'account' && (
-              <SectionCard icon={User} title="Profile Information" description="How you appear to customers.">
+              <SectionCard icon={User} title="Profile information" description="How you appear to customers.">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Input label="Business Owner" iconLeft={<User size={16} />} value={profileData.name} onChange={setProfile('name')} autoComplete="name" />
-                  <Input label="Phone Number" type="tel" iconLeft={<Phone size={16} />} value={profileData.phone} onChange={setProfile('phone')} autoComplete="tel" />
+                  <Input label="Business owner" iconLeft={<User size={16} />} value={profileData.name} onChange={setProfile('name')} autoComplete="name" />
+                  <Input label="Phone number" type="tel" iconLeft={<Phone size={16} />} value={profileData.phone} onChange={setProfile('phone')} autoComplete="tel" />
                 </div>
-                <Input label="Email Address" type="email" iconLeft={<Mail size={16} />} value={profileData.email} readOnly aria-readonly="true" hint="Email cannot be changed here." className="cursor-not-allowed bg-surface-2 text-ink-2" />
-                <Input label="Business Location" iconLeft={<Globe size={16} />} value={profileData.businessLocation} onChange={setProfile('businessLocation')} />
-                <Input label="Business Registration" iconLeft={<FileText size={16} />} value={profileData.businessRegistration} readOnly aria-readonly="true" className="cursor-not-allowed bg-surface-2 text-ink-2" />
-                <Button onClick={handleSave} loading={profileSaving}>Save Changes</Button>
+                <Input label="Email address" type="email" iconLeft={<Mail size={16} />} value={profileData.email} readOnly aria-readonly="true" hint="Change your login e-mail in the Security tab." className="cursor-not-allowed bg-surface-2 text-ink-2" />
+                <Input label="Business location" iconLeft={<Globe size={16} />} value={profileData.businessLocation} onChange={setProfile('businessLocation')} />
+                <Input label="Business registration" iconLeft={<FileText size={16} />} value={profileData.businessRegistration} placeholder="Not provided" readOnly aria-readonly="true" className="cursor-not-allowed bg-surface-2 text-ink-2" />
+                <Button onClick={handleSave} loading={profileSaving}>Save changes</Button>
               </SectionCard>
             )}
 
             {tab === 'security' && (
               <div className="space-y-6">
-                <SectionCard icon={Key} title="Change Password">
+                <SectionCard icon={Key} title="Change password">
                   <form
                     className="space-y-4"
                     onSubmit={(e) => { e.preventDefault(); handlePasswordChange(); }}
                   >
-                    <PasswordField label="Current Password" placeholder="Enter current password" value={passwordData.currentPassword} onChange={setPassword('currentPassword')} autoComplete="current-password" />
-                    <PasswordField label="New Password" placeholder="Enter new password" value={passwordData.newPassword} onChange={setPassword('newPassword')} autoComplete="new-password" />
-                    <PasswordField label="Confirm New Password" placeholder="Confirm new password" value={passwordData.confirmPassword} onChange={setPassword('confirmPassword')} autoComplete="new-password" />
-                    <Button type="submit" loading={passwordSaving}>Update Password</Button>
+                    <PasswordField label="Current password" placeholder="Enter current password" value={passwordData.currentPassword} onChange={setPassword('currentPassword')} autoComplete="current-password" />
+                    <PasswordField label="New password" placeholder="Enter new password" value={passwordData.newPassword} onChange={setPassword('newPassword')} autoComplete="new-password" />
+                    <PasswordField label="Confirm new password" placeholder="Confirm new password" value={passwordData.confirmPassword} onChange={setPassword('confirmPassword')} autoComplete="new-password" />
+                    <Button type="submit" loading={passwordSaving}>Update password</Button>
                   </form>
                 </SectionCard>
 
-                <SectionCard icon={Smartphone} title="Active Sessions">
-                  <div className="flex items-center gap-3">
-                    <Smartphone size={20} className="text-ink-3" aria-hidden="true" />
-                    <div className="flex-1">
-                      <p className="font-medium text-ink">Current Session</p>
-                      <p className="text-sm text-ink-3">Currently active</p>
-                    </div>
-                    <Badge tone="success" dot>Active</Badge>
-                  </div>
+                <SectionCard icon={Mail} title="Login e-mail">
+                  <ChangeEmailForm currentEmail={profileData.email} onChanged={(email) => setProfileData((p) => ({ ...p, email: email || p.email }))} />
+                </SectionCard>
+
+                <SectionCard icon={Smartphone} title="Active sessions" description="Devices currently signed in to your account.">
+                  <SessionsList />
                   <Button variant="secondary" className="border-danger text-danger" iconLeft={<LogOut size={16} />} onClick={handleLogoutAllDevices} loading={loggingOut}>
                     Log out of all devices
                   </Button>
@@ -401,23 +391,23 @@ const Settings = () => {
             )}
 
             {tab === 'payout' && (
-              <SectionCard icon={Landmark} title="Payout & Bank Details" description="Where your earnings are sent.">
-                <Input label="Account Holder Name" placeholder="Full name as per bank records" value={bankDetails.accountHolder} onChange={setBank('accountHolder')} />
-                <Input label="Account Number" placeholder="Enter your account number" inputMode="numeric" value={bankDetails.accountNumber} onChange={setBank('accountNumber')} />
-                <Input label="Bank Name" placeholder="e.g. HDFC Bank" value={bankDetails.bankName} onChange={setBank('bankName')} />
-                <Input label="IFSC Code" placeholder="Enter 11-digit IFSC code" value={bankDetails.ifscCode} onChange={setBank('ifscCode', (v) => v.toUpperCase())} />
-                <Button onClick={handleBankSave} loading={saveLoading}>Update Bank Details</Button>
+              <SectionCard icon={Landmark} title="Payout & bank details" description="Where your earnings are sent.">
+                <Input label="Account holder name" placeholder="Full name as per bank records" value={bankDetails.accountHolder} error={bankErrors.accountHolder} onChange={setBank('accountHolder')} />
+                <Input label="Account number" placeholder="Enter your account number" inputMode="numeric" value={bankDetails.accountNumber} error={bankErrors.accountNumber} onChange={setBank('accountNumber')} />
+                <Input label="Bank name" placeholder="e.g. HDFC Bank" value={bankDetails.bankName} error={bankErrors.bankName} onChange={setBank('bankName')} />
+                <Input label="IFSC code" placeholder="Enter 11-digit IFSC code" value={bankDetails.ifscCode} error={bankErrors.ifscCode} onChange={setBank('ifscCode', (v) => v.toUpperCase())} />
+                <Button onClick={handleBankSave} loading={saveLoading}>Update bank details</Button>
               </SectionCard>
             )}
 
             {tab === 'privacy' && (
-              <SectionCard icon={Shield} title="Privacy & Data" description="Export a copy of the data we hold about you.">
-                <Button variant="secondary" iconLeft={<Download size={18} />} onClick={handleDownloadData}>Download Your Data</Button>
+              <SectionCard icon={Shield} title="Privacy & data" description="Export your data or close your account.">
+                <DataAndDeletion />
               </SectionCard>
             )}
 
             {tab === 'billing' && (
-              <SectionCard icon={CreditCard} title="Billing & Subscription">
+              <SectionCard icon={CreditCard} title="Billing & subscription">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-surface-2 p-4">
                   <div>
                     <p className="text-sm font-medium text-ink-2">Current Plan</p>

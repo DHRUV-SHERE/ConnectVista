@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { TOKEN_KEY, UNAUTHORIZED_EVENT } from '../services/api';
 
 const AuthContext = createContext(null);
@@ -27,6 +28,7 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const onUnauthorized = () => {
       setIsAuthenticated(false);
+      toast.error('Your session expired. Please sign in again.', { id: 'session-expired' });
       navigate('/admin/login', { replace: true });
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);

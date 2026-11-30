@@ -8,7 +8,7 @@ const User = require('../models/User');
 const socketManager = require('../utils/socketManager');
 const logger = require('../utils/logger');
 
-const MUTABLE_CATEGORIES = ['booking', 'payment', 'review', 'promotion'];
+const MUTABLE_CATEGORIES = ['booking', 'payment', 'review', 'chat', 'promotion'];
 
 /** Returns true when the user wants this category/channel (defaults to true on any lookup problem). */
 const isAllowed = async (userId, category, channel = 'inApp') => {
@@ -57,4 +57,82 @@ const notifyAdmins = async (data) => {
   }
 };
 
-module.exports = { createNotification, notifyAdmins, isAllowed, MUTABLE_CATEGORIES };
+const mongoose = require('mongoose');
+
+const CATEGORIES = ['booking', 'payment', 'verification', 'system', 'promotion', 'review', 'admin', 'chat'];
+
+/** Unread counts per category plus a 'total'. */
+const getCategoryCounts = async (userId) => {
+  const rows = await Notification.aggregate([
+    { $match: { userId: new mongoose.Types.ObjectId(String(userId)), isRead: false } },
+    { $group: { _id: '$category', count: { $sum: 1 } } }
+  ]);
+  const counts = { total: 0 };
+  CATEGORIES.forEach((c) => { counts[c] = 0; });
+  rows.forEach((r) => {
+    counts[r._id] = r.count;
+    counts.total += r.count;
+  });
+  return counts;
+};
+
+/** Push fresh unread counts to every live socket of the user (keeps all tabs/devices in sync). */
+const emitCounts = async (userId) => {
+  try {
+    const counts = await getCategoryCounts(userId);
+    socketManager.emitToUser(String(userId), 'notification:counts', counts);
+    return counts;
+  } catch (err) {
+    logger.warn('emitCounts failed', { error: err.message });
+    return null;
+  }
+};
+
+/**
+ * One in-app notification per unread burst of chat messages in a booking: later messages do not add
+ * more bell entries until the first one is read. Never throws.
+ */
+const notifyChatMessage = async ({ receiverId, bookingId, senderName, preview, actionUrl }) => {
+  try {
+    const exists = await Notification.exists({ userId: receiverId, bookingId, category: 'chat', isRead: false });
+    if (exists) return null;
+    return await createNotification({
+      userId: receiverId,
+      bookingId,
+      title: `New message from ${senderName || 'your booking contact'}`,
+      message: preview.length > 120 ? `${preview.slice(0, 117)}...` : preview,
+      category: 'chat',
+      type: 'info',
+      actionUrl,
+      metadata: { kind: 'chat', bookingId }
+    });
+  } catch (err) {
+    logger.warn('notifyChatMessage failed', { error: err.message });
+    return null;
+  }
+};
+
+/** Mark the chat notification(s) of a booking read for a user and refresh their counts. */
+const clearChatNotifications = async (userId, bookingId) => {
+  try {
+    const r = await Notification.updateMany(
+      { userId, bookingId, category: 'chat', isRead: false },
+      { isRead: true, readAt: new Date() }
+    );
+    if (r.modifiedCount) await emitCounts(userId);
+  } catch (err) {
+    logger.warn('clearChatNotifications failed', { error: err.message });
+  }
+};
+
+module.exports = {
+  createNotification,
+  notifyAdmins,
+  isAllowed,
+  MUTABLE_CATEGORIES,
+  CATEGORIES,
+  getCategoryCounts,
+  emitCounts,
+  notifyChatMessage,
+  clearChatNotifications
+};

@@ -4,6 +4,7 @@ const PayoutRequest = require('../models/PayoutRequest');
 const GlobalSettings = require('../models/GlobalSettings');
 const paymentService = require('../services/paymentService');
 const logger = require('../utils/logger');
+const { createNotification, notifyAdmins } = require('../services/notificationService');
 
 // Get wallet balance and transactions
 exports.getWalletDetails = async (req, res) => {
@@ -150,16 +151,27 @@ exports.requestPayout = async (req, res) => {
     const settings = (await GlobalSettings.findOne().lean()) || { minPayoutAmount: 500 };
     const minPayoutAmount = settings.minPayoutAmount || 500;
 
-    if (provider.pendingEarnings < minPayoutAmount) {
-      return res.status(400).json({ 
-        success: false, 
-        message: `Minimum payout amount is ₹${minPayoutAmount}. Current pending: ₹${provider.pendingEarnings.toFixed(2)}` 
-      });
+    // Optional partial withdrawal: body.amount in [minPayoutAmount, pendingEarnings]; default = everything pending
+    const requested = req.body && req.body.amount !== undefined ? Math.round(Number(req.body.amount) * 100) / 100 : null;
+    if (requested !== null && (!Number.isFinite(requested) || requested <= 0)) {
+      return res.status(400).json({ success: false, message: 'Amount must be a positive number', errors: [{ field: 'amount', message: 'Amount must be a positive number' }] });
+    }
+    if (requested !== null && requested > provider.pendingEarnings) {
+      const message = `Amount cannot exceed your pending earnings of ₹${provider.pendingEarnings.toFixed(2)}`;
+      return res.status(400).json({ success: false, message, errors: [{ field: 'amount', message }] });
+    }
+    const wanted = requested !== null ? requested : provider.pendingEarnings;
+
+    if (wanted < minPayoutAmount) {
+      const message = requested !== null
+        ? `Minimum payout amount is ₹${minPayoutAmount}`
+        : `Minimum payout amount is ₹${minPayoutAmount}. Current pending: ₹${provider.pendingEarnings.toFixed(2)}`;
+      return res.status(400).json({ success: false, message, ...(requested !== null ? { errors: [{ field: 'amount', message }] } : {}) });
     }
 
     // Atomically reserve exactly the amount we read ($inc, not $set 0, so earnings that arrive
     // meanwhile are kept). The filter makes concurrent requests safe: only funds that exist are reserved.
-    const amount = provider.pendingEarnings;
+    const amount = wanted;
     const reserved = await ServiceProvider.findOneAndUpdate(
       { _id: provider._id, pendingEarnings: { $gte: amount } },
       { $inc: { pendingEarnings: -amount } },
@@ -192,6 +204,24 @@ exports.requestPayout = async (req, res) => {
       throw err;
     }
 
+    // Visible to admins (queue + bell) and confirmed to the provider; never throws
+    await notifyAdmins({
+      title: 'New payout request',
+      message: `${provider.businessName || provider.name || 'A provider'} requested a payout of Rs ${amount}.`,
+      type: 'info',
+      actionUrl: '/admin/payouts',
+      metadata: { kind: 'payout_requested', payoutId: payout._id }
+    });
+    await createNotification({
+      userId: req.user.id,
+      title: 'Payout requested',
+      message: `Your payout request of Rs ${amount} was submitted. You will be notified when it is processed.`,
+      category: 'payment',
+      type: 'info',
+      actionUrl: '/service-provider/wallet',
+      metadata: { kind: 'payout_requested', payoutId: payout._id }
+    });
+
     res.status(200).json({
       success: true,
       message: 'Payout request submitted successfully',
@@ -199,6 +229,31 @@ exports.requestPayout = async (req, res) => {
     });
   } catch (error) {
     logger.error('Wallet controller error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// The provider's own payout requests (newest first, latest 50)
+exports.listMyPayouts = async (req, res) => {
+  try {
+    const provider = await ServiceProvider.findOne({ userId: req.user.id }).select('_id').lean();
+    if (!provider) {
+      return res.status(404).json({ success: false, message: 'Provider not found' });
+    }
+    const payouts = await PayoutRequest.find({ providerId: provider._id })
+      .select('amount status bankDetails.bankName bankDetails.accountNumber payoutDate transactionReference remarks processedAt createdAt')
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+    const data = payouts.map((p) => ({
+      ...p,
+      bankDetails: p.bankDetails
+        ? { bankName: p.bankDetails.bankName, accountLast4: String(p.bankDetails.accountNumber || '').slice(-4) }
+        : undefined
+    }));
+    res.json({ success: true, data });
+  } catch (error) {
+    logger.error('List payouts error', { error: error.message });
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };

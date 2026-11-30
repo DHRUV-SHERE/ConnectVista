@@ -231,4 +231,60 @@ describe('Flow 5: invoices', () => {
     assert.ok(theirs.body.data.length > 0);
     assert.equal((await api('GET', '/api/invoices/seeker', { token: S2.token })).body.data.length, 0);
   });
+  it('invoice detail: ownership, breakdown and audience-specific fields', async () => {
+    const b = await mkBooking({ paidVisiting: true });
+    const created = (await gen(b, 'online', [{ description: 'repair', amount: 800 }])).body.data;
+
+    const seeker = await api('GET', `/api/invoices/${created._id}`, { token: S.token });
+    assert.equal(seeker.status, 200, seeker.text);
+    const d = seeker.body.data;
+    assert.equal(d.breakdown.serviceCharge, 800);
+    assert.equal(d.breakdown.visitingCharge, 200);
+    assert.equal(d.breakdown.visitingPaid, 200);
+    assert.equal(d.breakdown.grandTotal, 1000);
+    assert.equal(d.breakdown.payable, 800);
+    assert.equal(d.breakdown.platformFee, undefined);
+    assert.equal(d.platformFee, undefined);
+    assert.equal(d.booking._id, b._id);
+    assert.ok(d.timeline.length >= 3);
+    assert.ok(d.payments.some((p) => p.type === 'booking'));
+    assert.equal(d.payments[0].razorpaySignature, undefined);
+    assert.equal(d.payments[0].razorpayPaymentId, undefined);
+
+    const prov = await api('GET', `/api/invoices/${created._id}`, { token: P.token });
+    assert.equal(prov.status, 200);
+    assert.equal(prov.body.data.breakdown.platformFee, created.platformFee);
+    assert.equal(prov.body.data.breakdown.netEarnings, created.netEarnings);
+
+    assert.equal((await api('GET', `/api/invoices/${created._id}`, { token: S2.token })).status, 404);
+    assert.equal((await api('GET', `/api/invoices/${created._id}`, { token: P2.token })).status, 404);
+    assert.equal((await api('GET', '/api/invoices/not-an-id', { token: S.token })).status, 400);
+    assert.equal((await api('GET', `/api/invoices/${created._id}`)).status, 401);
+  });
+
+  it('admin invoice / payment views', async () => {
+    const admin = await h.makeAdmin();
+    const list = await api('GET', '/api/admin/invoices?limit=5&method=online', { token: admin.token });
+    assert.equal(list.status, 200, list.text);
+    assert.ok(list.body.data.length > 0);
+    assert.ok(list.body.summary.gross > 0);
+    const id = list.body.data[0]._id;
+    const one = await api('GET', `/api/admin/invoices/${id}`, { token: admin.token });
+    assert.equal(one.status, 200, one.text);
+    assert.ok(one.body.data.breakdown.platformFee !== undefined);
+    const pays = await api('GET', '/api/admin/payments?status=success&limit=5', { token: admin.token });
+    assert.equal(pays.status, 200, pays.text);
+    assert.ok(pays.body.data.length > 0);
+    assert.equal(pays.body.data[0].razorpaySignature, undefined);
+    const p1 = await api('GET', `/api/admin/payments/${pays.body.data[0]._id}`, { token: admin.token });
+    assert.equal(p1.status, 200);
+    assert.equal((await api('GET', '/api/admin/invoices', { token: S.token })).status, 403);
+  });
+
+  it('provider payout history is scoped to the caller', async () => {
+    const res = await api('GET', '/api/wallet/payouts', { token: P.token });
+    assert.equal(res.status, 200, res.text);
+    assert.ok(Array.isArray(res.body.data));
+    assert.equal((await api('GET', '/api/wallet/payouts', { token: S.token })).status, 403);
+  });
 });

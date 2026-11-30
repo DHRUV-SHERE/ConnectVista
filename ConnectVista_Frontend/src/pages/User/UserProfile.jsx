@@ -1,3 +1,4 @@
+import SEO from "../../components/SEO";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, CalendarCheck, CircleCheck, Heart, LogOut, Mail, MapPin, Phone, ShieldCheck } from "lucide-react";
@@ -6,12 +7,15 @@ import { useAuth } from "../../contexts/AuthContext";
 import { serviceAPI } from "../../services/serviceAPI";
 import { seekerAccountAPI } from "../../services/seekerAccountAPI";
 import { clearSession } from "../../services/api";
-import { Badge, Button, Card, EmptyState, Input, Skeleton, StatCard, Tabs, cx } from "../../components/ui";
+import { Badge, Button, Card, EmptyState, Input, Modal, Skeleton, StatCard, Tabs, cx } from "../../components/ui";
 import ThemeToggle from "../../components/Common/ThemeToggle";
 import ProviderProfileModal from "../../components/User/ProviderProfileModal";
 import BookingModal from "./UserBookingModel";
 import { ACTIVE_STATUSES, inr } from "../../components/User/bookingStatus";
 import Stars from "../../components/User/Stars";
+import SavedAddresses from "../../components/User/SavedAddresses";
+import { SessionsList, ChangeEmailForm, DataAndDeletion } from "../../components/Common/AccountSections";
+import { accountAPI } from "../../services/accountAPI";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -28,6 +32,7 @@ function EditProfileForm({ profile, user, onSaved }) {
     city: a.city || "",
     state: a.state || "",
     pinCode: a.pinCode || "",
+    phone: user?.phone || "",
   });
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
@@ -38,11 +43,14 @@ function EditProfileForm({ profile, user, onSaved }) {
     const next = {};
     if (!form.name.trim()) next.name = "Enter your name";
     if (form.pinCode && !/^\d{6}$/.test(form.pinCode)) next.pinCode = "Use a 6 digit PIN code";
+    if (form.phone && !/^[+\d][\d\s-]{6,17}$/.test(form.phone.trim())) next.phone = "Enter a valid phone number";
     setErrors(next);
     if (Object.keys(next).length) return;
     setSaving(true);
     try {
-      const res = await serviceAPI.updateSeekerProfile({ ...form, name: form.name.trim() });
+      const { phone, ...profileFields } = form;
+      if (phone.trim() && phone.trim() !== (user?.phone || "")) await accountAPI.updateProfile({ phone: phone.trim() });
+      const res = await serviceAPI.updateSeekerProfile({ ...profileFields, name: form.name.trim() });
       if (res.success) {
         await refreshProfile();
         toast.success("Profile updated");
@@ -58,6 +66,7 @@ function EditProfileForm({ profile, user, onSaved }) {
   return (
     <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
       <Input wrapperClassName="sm:col-span-2" label="Full name" required autoComplete="name" value={form.name} onChange={set("name")} error={errors.name} />
+      <Input wrapperClassName="sm:col-span-2" label="Phone number" type="tel" autoComplete="tel" value={form.phone} onChange={set("phone")} error={errors.phone} />
       <Input wrapperClassName="sm:col-span-2" label="Street address" autoComplete="street-address" value={form.address} onChange={set("address")} />
       <Input label="City" autoComplete="address-level2" value={form.city} onChange={set("city")} />
       <Input label="State" autoComplete="address-level1" value={form.state} onChange={set("state")} />
@@ -206,8 +215,10 @@ function LogoutAllDevices() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [confirming, setConfirming] = useState(false);
+
   const run = async () => {
-    if (!window.confirm("Sign out of every device, including this one? You will need to log in again.")) return;
+    setConfirming(false);
     setBusy(true);
     setError("");
     try {
@@ -225,7 +236,15 @@ function LogoutAllDevices() {
     <div>
       <p className="text-sm text-ink-2">Ends every active session on phones, tablets and browsers, including this one. Use it if you lost a device or suspect someone else has access.</p>
       {error && <p role="alert" className="mt-3 flex items-start gap-2 rounded-control bg-danger-soft px-3 py-2.5 text-sm text-danger"><AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{error}</p>}
-      <Button className="mt-4" variant="danger" loading={busy} onClick={run} iconLeft={<ShieldCheck size={16} aria-hidden="true" />}>Log out of all devices</Button>
+      <Button className="mt-4" variant="danger" loading={busy} onClick={() => setConfirming(true)} iconLeft={<ShieldCheck size={16} aria-hidden="true" />}>Log out of all devices</Button>
+      <Modal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        size="sm"
+        title="Log out of all devices?"
+        description="This ends every active session, including this one. You will need to log in again."
+        footer={<><Button variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" onClick={run}>Log out everywhere</Button></>}
+      />
     </div>
   );
 }
@@ -239,7 +258,7 @@ const Section = ({ title, description, children }) => (
 );
 
 const UserProfile = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, logout, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const [tab, setTab] = useState("overview");
   const [bookings, setBookings] = useState({ status: "loading", items: [] });
@@ -311,6 +330,7 @@ const UserProfile = () => {
 
   return (
     <div className="container-page max-w-4xl py-6 sm:py-10">
+      <SEO title="My profile" noindex />
       <header className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-4">
           <span className="grid size-16 shrink-0 place-items-center rounded-panel bg-brand-solid font-display text-2xl font-semibold text-on-brand" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
@@ -327,9 +347,9 @@ const UserProfile = () => {
       {tab === "overview" && (
         <div className="space-y-6">
           <div className="grid grid-cols-3 gap-3">
-            <StatCard label="Bookings" value={stats.total} icon={CalendarCheck} loading={bookings.status === "loading"} />
-            <StatCard label="Active" value={stats.active} loading={bookings.status === "loading"} />
-            <StatCard label="Completed" value={stats.done} icon={CircleCheck} loading={bookings.status === "loading"} />
+            <StatCard label="Bookings" value={bookings.status === "error" ? "-" : stats.total} icon={CalendarCheck} loading={bookings.status === "loading"} />
+            <StatCard label="Active" value={bookings.status === "error" ? "-" : stats.active} loading={bookings.status === "loading"} />
+            <StatCard label="Completed" value={bookings.status === "error" ? "-" : stats.done} icon={CircleCheck} loading={bookings.status === "loading"} />
           </div>
           <Section title="Contact details">
             <dl className="grid gap-4 sm:grid-cols-2">
@@ -379,14 +399,26 @@ const UserProfile = () => {
           <Section title="Personal details" description="Used on your bookings and to find providers near you.">
             <EditProfileForm profile={profile} user={user} />
           </Section>
+          <Section title="Saved addresses" description="Used to fill in your bookings faster.">
+            <SavedAddresses />
+          </Section>
+          <Section title="Login e-mail">
+            <ChangeEmailForm currentEmail={user?.email} onChanged={() => refreshProfile()} />
+          </Section>
           <Section title="Password">
             <PasswordForm />
           </Section>
           <Section title="Notifications" description="Choose how and when we get in touch.">
             <NotificationPreferences />
           </Section>
-          <Section title="Security">
-            <LogoutAllDevices />
+          <Section title="Security" description="Devices signed in to your account.">
+            <div className="space-y-5">
+              <SessionsList />
+              <LogoutAllDevices />
+            </div>
+          </Section>
+          <Section title="Privacy and account">
+            <DataAndDeletion />
           </Section>
           <Section title="Appearance">
             <div className="flex items-center justify-between gap-4">

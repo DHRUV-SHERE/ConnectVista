@@ -12,6 +12,22 @@ const attachListeners = () => {
   mongoose.connection.on('reconnected', () => logger.info('Mongoose reconnected to DB'));
 };
 
+// Unique indexes left behind by older schema versions break inserts (every row without the field
+// collides on null). Drop only these known-orphaned ones.
+const LEGACY_INDEXES = [{ collection: 'payments', name: 'transactionId_1' }];
+
+const dropLegacyIndexes = async (db) => {
+  for (const { collection, name } of LEGACY_INDEXES) {
+    try {
+      await db.collection(collection).dropIndex(name);
+      logger.info('Dropped legacy index', { collection, name });
+    } catch (e) {
+      // 26 = namespace missing, 27 = index not found: nothing to do
+      if (e.code !== 26 && e.code !== 27) logger.warn('Could not drop legacy index', { collection, name, error: e.message });
+    }
+  }
+};
+
 const connectDB = async () => {
   const mongoURI = process.env.MONGODB_URI || (process.env.NODE_ENV === 'production' ? '' : 'mongodb://localhost:27017/connectvista');
   if (!mongoURI) {
@@ -33,6 +49,7 @@ const connectDB = async () => {
       autoIndex: process.env.AUTO_INDEX !== 'false'
     });
     logger.info('MongoDB connected', { host: conn.connection.host, db: conn.connection.name });
+    await dropLegacyIndexes(conn.connection.db);
     return conn;
   } catch (error) {
     logger.error('MongoDB connection error', { name: error.name, error: error.message });

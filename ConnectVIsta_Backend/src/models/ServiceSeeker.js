@@ -55,6 +55,17 @@ const serviceSeekerSchema = new mongoose.Schema({
     type: String,
     default: 'default-avatar.png'
   },
+  savedAddresses: {
+    type: [{
+      label: { type: String, trim: true, maxlength: 40, default: 'Home' },
+      street: { type: String, trim: true, required: true, maxlength: 200 },
+      city: { type: String, trim: true, required: true, maxlength: 80 },
+      state: { type: String, trim: true, required: true, maxlength: 80 },
+      pinCode: { type: String, trim: true, required: true, maxlength: 10 },
+      isDefault: { type: Boolean, default: false }
+    }],
+    default: []
+  },
   preferences: {
     notifications: {
       type: Boolean,

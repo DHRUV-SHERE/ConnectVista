@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-11-30T04:31:12.040Z",
+        "reason": "assistant: transactional email HTML must use email-safe system fonts; web fonts do not load in mail clients"
+      }
+    ]
+  }
+}

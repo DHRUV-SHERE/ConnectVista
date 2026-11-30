@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Star, Sparkles, Send, Clock } from "lucide-react";
-import { generateAIReview, getReviewTags } from "../../utils/gemini";
+import { generateAIReview, getReviewTags, isAIAvailable } from "../../utils/gemini";
 import { serviceAPI } from "../../services/serviceAPI";
 import { toast } from "react-hot-toast";
 import { Modal, Button, Textarea, cx } from "../ui";
@@ -14,6 +14,12 @@ function ReviewForm({ booking, onClose, onSuccess }) {
   const [selectedTags, setSelectedTags] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [aiAvailable, setAiAvailable] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    isAIAvailable().then((ok) => { if (alive) setAiAvailable(ok); });
+    return () => { alive = false; };
+  }, []);
   const serviceName = booking.serviceId?.name || "";
   const [availableTags] = useState(() => getReviewTags(serviceName));
 
@@ -40,7 +46,7 @@ function ReviewForm({ booking, onClose, onSuccess }) {
     if (rating === 0) return toast.error("Choose a star rating");
     setIsSubmitting(true);
     try {
-      const response = await serviceAPI.submitReview({ bookingId: booking._id, rating, reviewText });
+      const response = await serviceAPI.submitReview({ bookingId: booking._id, rating, reviewText: reviewText.trim() || (selectedTags.length ? `Highlights: ${selectedTags.join(", ")}` : "") });
       if (response.success) {
         toast.success("Thanks, your review is live");
         onSuccess?.();
@@ -126,9 +132,9 @@ function ReviewForm({ booking, onClose, onSuccess }) {
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <label htmlFor="review-text" className="text-sm font-medium text-ink">Your review</label>
-            <Button variant="link" size="sm" onClick={handleAI} loading={isGenerating} disabled={rating === 0} iconLeft={<Sparkles size={14} aria-hidden="true" />} className="text-xs">
+            {aiAvailable && <Button variant="link" size="sm" onClick={handleAI} loading={isGenerating} disabled={rating === 0} iconLeft={<Sparkles size={14} aria-hidden="true" />} className="text-xs">
               Draft with AI
-            </Button>
+            </Button>}
           </div>
           <Textarea id="review-text" rows={4} value={reviewText} onChange={(e) => setReviewText(e.target.value)} placeholder="Tell others about the quality, timing and communication" />
         </div>

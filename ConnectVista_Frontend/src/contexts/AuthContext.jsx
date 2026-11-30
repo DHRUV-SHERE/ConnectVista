@@ -22,6 +22,13 @@ export const AuthProvider = ({ children }) => {
   // Check if user is logged in on mount
   useEffect(() => {
     const checkAuth = async () => {
+      // "Remember me" unchecked at login: the session lasts only for this browser session
+      try {
+        if (localStorage.getItem("rememberMe") === "false" && !sessionStorage.getItem("cvSession")) {
+          ["accessToken", "token", "user", "rememberMe"].forEach((k) => localStorage.removeItem(k));
+        }
+      } catch { /* storage unavailable */ }
+
       const token = localStorage.getItem("accessToken");
       const storedUser = localStorage.getItem("user");
 
@@ -74,14 +81,12 @@ export const AuthProvider = ({ children }) => {
         localStorage.setItem("user", JSON.stringify(response.data.user));
         return true;
       } else {
-        console.warn("Profile fetch returned success: false");
         return false;
       }
     } catch (err) {
       console.error("Refresh auth failed:", err);
       // Don't clear tokens on server errors
       if (err.message.includes("Server error") || err.message.includes("500")) {
-        console.log("Server error, keeping auth state");
         return false;
       }
       // Only clear on auth errors
@@ -103,7 +108,6 @@ const signupSeeker = async (userData) => {
     setError(null);
     
     // Log what we're sending
-    console.log('📤 Sending signup data:', userData);
     
     const response = await authService.signupSeeker(userData);
 
@@ -115,12 +119,6 @@ const signupSeeker = async (userData) => {
     }
     return response;
   } catch (err) {
-    console.error('❌ Signup error details:', {
-      error: err,
-      response: err.response,
-      data: err.response?.data
-    });
-    
     // Better error handling
     let errorMessage = "Signup failed";
     
@@ -191,8 +189,7 @@ const login = async (email, password) => {
             // Also update the response
             response.data.profile = profileData;
           }
-        } catch (verificationError) {
-          console.warn('Could not fetch verification status:', verificationError);
+        } catch {
           // Continue with existing profile data
           setProfile(response.data.profile);
         }

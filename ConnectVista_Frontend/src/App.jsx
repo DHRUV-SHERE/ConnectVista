@@ -23,6 +23,7 @@ const LoginPage = lazy(() => import("./pages/Login"));
 const SignupSelection = lazy(() => import("./pages/SignupSelector"));
 const ForgotPassword = lazy(() => import("./pages/Common/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/Common/ResetPassword"));
+const VerifyEmail = lazy(() => import("./pages/Common/VerifyEmail"));
 const UserSignup = lazy(() => import("./pages/User/UserSignup"));
 const ServiceProviderSignup = lazy(() => import("./pages/ServiceProvider/ServiceProviderSignup"));
 const ServiceProviderVerification = lazy(() => import("./pages/ServiceProvider/ServiceProviderVerification"));
@@ -44,7 +45,7 @@ const UserProfile = lazy(() => import("./pages/User/UserProfile"));
 const UserNotification = lazy(() => import("./pages/User/UserNotification"));
 const UserBookings = lazy(() => import("./pages/User/UserBookings"));
 const UserInvoices = lazy(() => import("./pages/User/UserInvoices"));
-const UserAccountLayout = lazy(() => import("./layout/UserAccountLayout"));
+const UserSupport = lazy(() => import("./pages/User/UserSupport"));
 const ServiceProviderDashboard = lazy(() => import("./pages/ServiceProvider/ServiceProviderDashboard"));
 const ServiceProviderProfile = lazy(() => import("./pages/ServiceProvider/ServiceProviderProfile"));
 const ServiceManagement = lazy(() => import("./pages/ServiceProvider/ServiceManagement"));
@@ -61,7 +62,7 @@ const ServiceProviderSupportRequests = lazy(() => import("./pages/ServiceProvide
 
 function RouteFallback() {
   return (
-    <div role="status" aria-label="Loading" style={{ minHeight: "60vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <div role="status" aria-label="Loading" style={{ minHeight: "100vh", display: "flex", alignItems: "flex-start", paddingTop: "30vh", boxSizing: "border-box", justifyContent: "center" }}>
       <div style={{ width: 40, height: 40, borderRadius: "50%", border: "4px solid var(--line, #dde4ed)", borderTopColor: "var(--brand-solid, #1b6fd0)", animation: "cv-spin .8s linear infinite" }} />
       <style>{"@keyframes cv-spin{to{transform:rotate(360deg)}}"}</style>
     </div>
@@ -123,6 +124,7 @@ function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password/:token" element={<ResetPassword />} />
+            <Route path="/verify-email/:token" element={<VerifyEmail />} />
             <Route path="/signup" element={<SignupSelection />} />
             <Route path="/user/signup" element={<UserSignup />} />
             <Route path="/payment" element={<PaymentPage />} />
@@ -139,12 +141,14 @@ function App() {
             }>
               <Route index element={<Suspense fallback={<RouteFallback />}><UserHome /></Suspense>} />
               <Route path="home" element={<Suspense fallback={<RouteFallback />}><UserHome /></Suspense>} />
+              <Route path="dashboard" element={<Suspense fallback={<RouteFallback />}><UserDashboard /></Suspense>} />
               <Route path="services" element={<Suspense fallback={<RouteFallback />}><UserServices /></Suspense>} />
               <Route path="explore" element={<Suspense fallback={<RouteFallback />}><UserExplore /></Suspense>} />
               <Route path="profile" element={<Suspense fallback={<RouteFallback />}><UserProfile /></Suspense>} />
               <Route path="notifications" element={<Suspense fallback={<RouteFallback />}><UserNotification /></Suspense>} />
               <Route path="bookings" element={<Suspense fallback={<RouteFallback />}><UserBookings /></Suspense>} />
               <Route path="invoices" element={<Suspense fallback={<RouteFallback />}><UserInvoices /></Suspense>} />
+              <Route path="support" element={<Suspense fallback={<RouteFallback />}><UserSupport /></Suspense>} />
               <Route path="chat" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
               <Route path="chat/:bookingId" element={<Suspense fallback={<RouteFallback />}><Chat /></Suspense>} />
               <Route path="about" element={<Suspense fallback={<RouteFallback />}><CommonAbout /></Suspense>} />

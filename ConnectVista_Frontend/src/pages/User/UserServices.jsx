@@ -1,3 +1,4 @@
+import SEO from "../../components/SEO";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertCircle, ArrowRight, LayoutGrid, List, Map as MapIcon, MapPin, RotateCcw, Search, SearchX } from "lucide-react";
@@ -50,7 +51,7 @@ function ServiceTile({ service, layout, onOpen }) {
         <span className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span className="tnum font-semibold text-ink">{service.priceFormatted}</span>
           <span className="inline-flex items-center gap-1 text-ink-3"><MapPin size={13} aria-hidden="true" /><span className="tnum">{service.providerCount}</span> nearby</span>
-          {service.subServicesCount > 0 && <span className="text-ink-3"><span className="tnum">{service.subServicesCount}</span> sub-services</span>}
+          {service.subServicesCount > 0 && <span className="text-ink-3"><span className="tnum">{service.subServicesCount}</span> {service.subServicesCount === 1 ? "sub-service" : "sub-services"}</span>}
         </span>
       </span>
       <ArrowRight size={18} className={cx("shrink-0 text-ink-3", layout === "grid" && "self-end")} aria-hidden="true" />
@@ -132,6 +133,7 @@ const UserServices = () => {
 
   return (
     <div className="container-page py-6 sm:py-10">
+      <SEO title="Find a service" noindex />
       <PageHeader
         title="Find a service"
         description="Browse categories, see typical prices and how many providers are near you."

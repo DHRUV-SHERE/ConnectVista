@@ -13,6 +13,9 @@ const reviewSchema = Joi.object({
   serviceName: Joi.string().trim().max(100).allow('')
 });
 
+// Lets the UI hide AI features when no key is configured (no 503 noise in the browser console)
+router.get('/status', (req, res) => res.json({ success: true, data: { available: !!process.env.GEMINI_API_KEY } }));
+
 // Auth optional so the public landing page assistant works; always rate limited
 // (optionalAuth runs before the daily cap so signed-in users get the larger allowance)
 router.post('/chat', aiLimiter, optionalAuth, aiDailyLimiter, validate(schemas.aiChat), aiController.chat);
