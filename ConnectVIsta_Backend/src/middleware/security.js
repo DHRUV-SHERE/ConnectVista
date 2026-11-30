@@ -44,8 +44,8 @@ const corsOptions = {
   origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
-  exposedHeaders: ['X-Cache', 'RateLimit-Remaining'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Request-Id'],
+  exposedHeaders: ['X-Cache', 'RateLimit-Remaining', 'X-Request-Id'],
   maxAge: 600
 };
 
@@ -101,26 +101,32 @@ const sanitizeRequest = (req, res, next) => {
 
 /* ------------------------------- Rate limits ------------------------------- */
 
+// Positive-integer env override with a default (invalid / zero / negative values fall back)
+const envInt = (name, fallback) => {
+  const n = parseInt(process.env[name], 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
 const make = (opts) =>
   rateLimit({
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     handler: (req, res) =>
-      res.status(429).json({ success: false, message: opts.message || 'Too many requests, please try again later.' }),
+      res.status(429).json({ success: false, message: opts.message || 'Too many requests, please try again later.', requestId: req.id }),
     ...opts
   });
 
 // Global safety net for /api
 const globalLimiter = make({
   windowMs: 15 * 60 * 1000,
-  limit: parseInt(process.env.RATE_LIMIT_GLOBAL, 10) || 300,
+  limit: envInt('RATE_LIMIT_GLOBAL', 300),
   skip: (req) => req.path === '/health' || req.path === '/payments/webhook'
 });
 
 // Login: only failed attempts count toward the limit
 const authLimiter = make({
   windowMs: 15 * 60 * 1000,
-  limit: parseInt(process.env.RATE_LIMIT_AUTH, 10) || 10,
+  limit: envInt('RATE_LIMIT_AUTH', 10),
   skipSuccessfulRequests: true,
   message: 'Too many attempts. Please try again in 15 minutes.'
 });
@@ -128,27 +134,27 @@ const authLimiter = make({
 // Registration
 const signupLimiter = make({
   windowMs: 60 * 60 * 1000,
-  limit: 10,
+  limit: envInt('RATE_LIMIT_SIGNUP', 10),
   message: 'Too many accounts created from this IP. Please try again later.'
 });
 
 // forgot-password / reset / OTP style endpoints
 const sensitiveLimiter = make({
   windowMs: 60 * 60 * 1000,
-  limit: 5,
+  limit: envInt('RATE_LIMIT_SENSITIVE', 5),
   message: 'Too many requests. Please try again in an hour.'
 });
 
 // Public forms (contact)
-const publicFormLimiter = make({ windowMs: 60 * 60 * 1000, limit: 10 });
+const publicFormLimiter = make({ windowMs: 60 * 60 * 1000, limit: envInt('RATE_LIMIT_PUBLIC_FORM', 10) });
 
 // Payment order creation / verification
-const paymentLimiter = make({ windowMs: 15 * 60 * 1000, limit: 30 });
+const paymentLimiter = make({ windowMs: 15 * 60 * 1000, limit: envInt('RATE_LIMIT_PAYMENT', 30) });
 
 // AI proxy: costs money
 const aiLimiter = make({
   windowMs: 60 * 1000,
-  limit: 10,
+  limit: envInt('RATE_LIMIT_AI_PER_MIN', 10),
   message: 'AI assistant is rate limited. Please wait a moment.'
 });
 
@@ -158,8 +164,8 @@ const aiDailyLimiter = make({
   windowMs: 24 * 60 * 60 * 1000,
   limit: (req) =>
     req.user
-      ? parseInt(process.env.AI_DAILY_LIMIT_USER, 10) || 200
-      : parseInt(process.env.AI_DAILY_LIMIT_ANON, 10) || 30,
+      ? envInt('AI_DAILY_LIMIT_USER', 200)
+      : envInt('AI_DAILY_LIMIT_ANON', 30),
   message: 'Daily AI assistant limit reached. Please try again tomorrow.'
 });
 

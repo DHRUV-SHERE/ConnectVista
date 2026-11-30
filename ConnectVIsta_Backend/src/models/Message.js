@@ -16,15 +16,19 @@ const messageSchema = new mongoose.Schema({
     ref: 'User',
     required: true
   },
+  // may be empty only when the message carries at least one attachment
   message: {
     type: String,
-    required: true,
-    trim: true
+    required: function () { return !(this.attachments && this.attachments.length); },
+    trim: true,
+    default: ''
   },
   attachments: [{
-    fileUrl: String,
+    _id: false,
+    fileUrl: { type: String, match: /^https:\/\//i },
     fileType: String,
-    fileName: String
+    fileName: String,
+    size: Number
   }],
   isRead: {
     type: Boolean,

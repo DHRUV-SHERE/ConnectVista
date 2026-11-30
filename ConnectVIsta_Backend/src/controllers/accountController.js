@@ -3,6 +3,9 @@
  * account deletion, seeker saved addresses and provider time-off (holiday) calendar.
  */
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const emailService = require('../services/emailService');
+const transactionalEmail = require('../services/transactionalEmail');
 const User = require('../models/User');
 const ServiceSeeker = require('../models/ServiceSeeker');
 const ServiceProvider = require('../models/ServiceProvider');
@@ -50,7 +53,12 @@ exports.updateAccountProfile = catchAsync(async (req, res) => {
   res.json({ success: true, message: 'Profile updated successfully', data: { user } });
 });
 
-/** PUT /api/settings/email  body { email, password } - re-authenticates, then changes the login e-mail. */
+/**
+ * PUT /api/settings/email  body { email, password } - re-authenticates, then starts the e-mail change.
+ * With an e-mail provider configured the login e-mail stays unchanged until the link sent to the NEW
+ * address is opened (POST /api/auth/verify-email); `data.pendingEmail` reports the request.
+ * Without a provider (local development) the change is applied immediately and marked unverified.
+ */
 exports.changeEmail = catchAsync(async (req, res) => {
   const { email, password } = req.body;
   const user = await User.findById(req.user.id).select('+password email');
@@ -58,10 +66,61 @@ exports.changeEmail = catchAsync(async (req, res) => {
   if (!(await user.comparePassword(password))) return fail(res, 400, 'Password is incorrect');
   if (email === user.email) return fail(res, 400, 'That is already your e-mail address');
   if (await User.exists({ email, _id: { $ne: user._id } })) return fail(res, 409, 'That e-mail is already in use');
-  user.email = email;
-  user.isEmailVerified = false;
+
+  if (!emailService.isConfigured()) {
+    user.email = email;
+    user.isEmailVerified = false;
+    user.pendingEmail = undefined;
+    user.emailChangeToken = undefined;
+    user.emailChangeExpires = undefined;
+    await user.save();
+    return res.json({ success: true, message: 'E-mail updated', data: { email: user.email, pendingEmail: null, verificationSent: false } });
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  user.pendingEmail = email;
+  user.emailChangeToken = crypto.createHash('sha256').update(token).digest('hex');
+  user.emailChangeExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await user.save();
-  res.json({ success: true, message: 'E-mail updated', data: { email: user.email } });
+
+  const profile =
+    req.user.role === 'provider'
+      ? await ServiceProvider.findOne({ userId: user._id }).select('name').lean()
+      : await ServiceSeeker.findOne({ userId: user._id }).select('name').lean();
+  // fire-and-forget: a mail outage must not fail the request
+  transactionalEmail.emailChangeVerification({ to: email, name: profile && profile.name, token });
+  res.json({
+    success: true,
+    message: `We sent a confirmation link to ${email}. Your login e-mail changes once you open it.`,
+    data: { email: user.email, pendingEmail: email, verificationSent: true }
+  });
+});
+
+/**
+ * POST /api/auth/verify-email  body { token } (public: the link is opened from the e-mail).
+ * Applies the pending e-mail change and marks the address verified.
+ */
+exports.verifyEmailChange = catchAsync(async (req, res) => {
+  const hashed = crypto.createHash('sha256').update(req.body.token).digest('hex');
+  const user = await User.findOne({ emailChangeToken: hashed, emailChangeExpires: { $gt: new Date() } }).select(
+    '+emailChangeToken +emailChangeExpires email pendingEmail'
+  );
+  if (!user || !user.pendingEmail) return fail(res, 400, 'This confirmation link is invalid or has expired');
+  if (await User.exists({ email: user.pendingEmail, _id: { $ne: user._id } })) {
+    return fail(res, 409, 'That e-mail is already in use');
+  }
+  user.email = user.pendingEmail;
+  user.isEmailVerified = true;
+  user.pendingEmail = undefined;
+  user.emailChangeToken = undefined;
+  user.emailChangeExpires = undefined;
+  try {
+    await user.save();
+  } catch (err) {
+    if (err && err.code === 11000) return fail(res, 409, 'That e-mail is already in use');
+    throw err;
+  }
+  res.json({ success: true, message: 'E-mail confirmed. Use it the next time you sign in.', data: { email: user.email } });
 });
 
 /* ---------------------------------- sessions ---------------------------------- */

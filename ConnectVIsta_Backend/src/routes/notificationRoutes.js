@@ -9,7 +9,8 @@ const {
   deleteNotification
 } = require('../controllers/notificationController');
 const auth = require('../middleware/auth');
-const { validateParams } = require('../middleware/validate');
+const { validate, validateParams, schemas } = require('../middleware/validate');
+const settingsController = require('../controllers/settingsController');
 
 const router = express.Router();
 
@@ -23,6 +24,14 @@ const router = express.Router();
  * @query   isRead - Filter by read status (true/false)
  */
 router.get('/', auth(), getNotifications);
+
+/**
+ * @route   GET|PUT /api/notifications/preferences
+ * @desc    Per-user notification preferences (same handlers as /api/settings/notification-preferences)
+ * @access  Private
+ */
+router.get('/preferences', auth(), settingsController.getNotificationPreferences);
+router.put('/preferences', auth(), validate(schemas.notificationPreferences), settingsController.updateNotificationPreferences);
 
 /**
  * @route   GET /api/notifications/unread-count

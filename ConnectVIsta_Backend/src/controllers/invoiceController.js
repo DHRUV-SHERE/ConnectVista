@@ -6,6 +6,7 @@ const WalletTransaction = require('../models/WalletTransaction');
 const Payment = require('../models/Payment');
 const paymentService = require('../services/paymentService');
 const { createNotification } = require('../services/notificationService');
+const transactionalEmail = require('../services/transactionalEmail');
 const { buildInvoiceDetail } = require('../services/invoiceDetail');
 const { record } = require('../utils/statusHistory');
 const GlobalSettings = require('../models/GlobalSettings');
@@ -231,6 +232,12 @@ exports.generateInvoice = catchAsync(async (req, res) => {
           : `Invoice ${invoice.invoiceNumber} for ₹${grandTotal} is ready. Pay online from your invoices.`,
         actionUrl: '/user/invoices',
         metadata: { invoiceId: String(invoice._id) }
+      });
+      transactionalEmail.invoiceReady({
+        userId: seeker.userId,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: grandTotal,
+        paid: paymentMethod === 'cash'
       });
     }
   } catch (err) {

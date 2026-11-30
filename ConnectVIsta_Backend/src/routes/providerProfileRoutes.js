@@ -21,7 +21,7 @@ const uploadBusinessImagesMiddleware = require('../middleware/uploadBusinessImag
 router.get('/provider', auth(['provider']), getProviderProfile);
 
 // Update provider profile
-router.put('/provider', auth(['provider']), updateProviderProfile);
+router.put('/provider', auth(['provider']), validate(schemas.providerProfileUpdate, 'body', { stripUnknown: false }), updateProviderProfile);
 
 // Update provider services
 router.put('/provider/services', auth(['provider']), updateProviderServices);

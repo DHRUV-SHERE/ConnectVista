@@ -369,6 +369,11 @@ Every successful state-changing `/admin/*` request (POST/PUT/PATCH/DELETE) is re
 - `POST /bookings` for a user with no seeker profile created an invalid profile (missing gender / empty required address -> 500). It now creates `gender:'other'` with placeholder address, like `/auth/profile`.
 - `GET /ai/status` (public) -> `{ data:{ available:boolean } }` (true when `GEMINI_API_KEY` is set) so the UI can hide AI features instead of hitting a 503.
 
+### Chat attachments and notification preferences
+- `POST /chat/:bookingId/upload` (multipart, field `file`; participant only; 8 MB; JPG/PNG/WebP/PDF; 30 uploads / 10 min per user; closed for cancelled/rejected bookings) -> `201 { data:{ fileUrl, fileType, fileName, size } }`. Errors: 400 bad type / no file, 403 not a participant, 404, 413 too large. Images go to Cloudinary `connectvista/chat` (max 1600px), PDFs are stored as raw files.
+- `POST /chat/send`: `message` may be empty when `attachments` (max 5, each `{ fileUrl (https), fileType (image/jpeg|png|webp|application/pdf), fileName, size? }`) is given. `GET /chat/conversations` returns `lastMessage: 'Sent an attachment'` for attachment-only messages.
+- `GET|PUT /notifications/preferences` is an alias of `/settings/notification-preferences` (same body: `{ channels:{inApp,email,push,sms}, categories:{booking,payment,review,chat,promotion} }`, partial updates). New category `chat` (default on) mutes the chat bell notification when off; `system`, `verification`, `admin` are never muted.
+
 ## New indexes (created automatically when `AUTO_INDEX=true`; otherwise run `syncIndexes`)
 Booking `{providerId,bookingDate:-1}`, `{seekerId,bookingDate:-1}`, `{providerId,seekerId}`, `{status,createdAt:-1}`;
 Payment `{invoiceId,status}` (sparse); Review `{providerId,isHidden,rating,createdAt:-1}`, `{isFlagged,isHidden,createdAt:-1}`;
@@ -380,3 +385,38 @@ WalletTransaction unique partial `{paymentId,type}`; Subscription unique partial
 ## Environment
 - `EXPOSE_RESET_TOKEN` is now strictly opt-in (`true`); NODE_ENV no longer enables it.
 - Optional: `AI_DAILY_LIMIT_ANON` (default 30) and `AI_DAILY_LIMIT_USER` (default 200) = `/ai/chat` requests per IP per 24h.
+
+---------------------------------------------------------------------------------------------------
+
+## 12. E-mail verification, transactional mail, admin events, hardening
+All additive unless stated.
+
+### E-mail change now needs confirmation (when a mail provider is configured)
+- `PUT /settings/email` `{ email, password }`: with Brevo/SMTP configured the login e-mail is **not** changed immediately. A 24h single-use link is sent to the NEW address (`<FRONTEND_URL>/verify-email/<64-hex token>`); response `data: { email (unchanged), pendingEmail, verificationSent:true }`. Without a mail provider (local dev) the change applies immediately as before (`pendingEmail:null, verificationSent:false`, `isEmailVerified=false`).
+- NEW `POST /auth/verify-email` `{ token }` (public, sensitive rate limit): applies the pending change, sets `isEmailVerified=true`. 400 invalid/expired/used token, 409 address taken meanwhile.
+- **Frontend needed:** a `/verify-email/:token` page that POSTs the token and shows the message; Settings should show `pendingEmail` ("check your inbox") instead of assuming the change happened.
+- User model: `pendingEmail`, `emailChangeToken` (hash, select:false), `emailChangeExpires` (select:false).
+
+### Transactional e-mail (fire-and-forget, never blocks or fails a request)
+Welcome (signup), booking accepted, invoice ready (cash = "payment recorded"), e-mail change verification. Informational mails respect `notificationPreferences.channels.email === false`; verification mail is always sent. Service: `services/transactionalEmail.js` on top of `emailService.sendEmail`.
+
+### Admin notifications
+- New: provider signup (`/admin/verification`), subscription purchased (`/admin/subscriptions`, created once even if the webhook and client verify both run; the provider also gets a "Subscription active" notification). Report notifications now link to `/admin/reports`.
+- `GET /admin/notifications` `pending` gained `payouts`, `refunds`, `serviceRequests` (included in `total`); `supportTickets` now counts `open` + `in-progress` (matches the dashboard).
+- `GET /admin/stats/dashboard` `counts` gained `pendingPayouts`, `refundRequired`, `pendingServiceRequests`, `activeSubscriptions`.
+
+### Bookings show the service
+Booking has `serviceName` / `serviceCategory` (set on create from the provider's service). `serviceId` in `GET /bookings/seeker`, `/bookings/provider`, `/bookings/:id` and booking action responses is always `{ name, category, icon? }` (populated Service, else derived from the stored/provider service; legacy bookings are resolved on read).
+
+### Payout amount
+`POST /wallet/request-payout` accepts optional `{ amount }` (>0, <= pendingEarnings, >= `minPayoutAmount`); omitted = all pending (unchanged). 400 responses for amount problems carry `errors:[{field:'amount',message}]`.
+
+### Errors and request ids
+- Every response has `X-Request-Id` (an inbound id matching `[A-Za-z0-9._-]{8,64}` is reused); error JSON includes `requestId`.
+- Validation (Joi and Mongoose, including signup) returns `message` (first problem) plus `errors:[{field,message}]`.
+- Profile edit routes (`PUT /auth/profile`, `/seeker/profile`, `/profile/provider`) now type-check known fields (400 instead of a cast 500); unknown keys still pass through.
+- `GET /notifications` already supports `isRead` and `category` with correct `pagination.total` (covered by tests).
+
+### New env vars (see .env.example)
+`RATE_LIMIT_SIGNUP`, `RATE_LIMIT_SENSITIVE`, `RATE_LIMIT_PUBLIC_FORM`, `RATE_LIMIT_PAYMENT`, `RATE_LIMIT_AI_PER_MIN` (plus existing `RATE_LIMIT_GLOBAL`, `RATE_LIMIT_AUTH`, `AI_DAILY_LIMIT_*`). Invalid / non-positive values fall back to the defaults.
+`MAX_UPLOAD_MB` (default 5): per-file upload limit for verification documents and business images; the 'File too large' message reports the real limit.

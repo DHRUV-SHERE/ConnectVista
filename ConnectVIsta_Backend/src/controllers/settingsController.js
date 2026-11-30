@@ -72,7 +72,7 @@ exports.getSettings = catchAsync(async (req, res) => {
 
 const PREF_DEFAULTS = {
   channels: { inApp: true, email: true, push: true, sms: false },
-  categories: { booking: true, payment: true, review: true, promotion: false }
+  categories: { booking: true, payment: true, review: true, chat: true, promotion: false }
 };
 // 'system', 'verification' and 'admin' notifications are always delivered
 const PREF_LOCKED = ['system', 'verification'];

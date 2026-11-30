@@ -157,6 +157,7 @@ const schemas = {
       booking: Joi.boolean(),
       payment: Joi.boolean(),
       review: Joi.boolean(),
+      chat: Joi.boolean(),
       promotion: Joi.boolean()
     })
   }).or('channels', 'categories'),
@@ -220,18 +221,19 @@ const schemas = {
 
   sendMessage: Joi.object({
     bookingId: objectId.required(),
-    message: str(2000).min(1).required(),
+    message: str(2000).allow('').default(''),
     clientId: str(64),
     attachments: Joi.array()
       .items(
         Joi.object({
-          fileUrl: Joi.string().uri({ scheme: ['https'] }).max(500),
-          fileType: str(50),
-          fileName: str(200)
+          fileUrl: Joi.string().uri({ scheme: ['https'] }).max(500).required(),
+          fileType: Joi.string().valid('image/jpeg', 'image/png', 'image/webp', 'application/pdf').required(),
+          fileName: str(200),
+          size: Joi.number().integer().min(0).max(20 * 1024 * 1024)
         })
       )
       .max(5)
-  }),
+  }).custom((v, helpers) => (v.message || (v.attachments && v.attachments.length) ? v : helpers.message('Message text or an attachment is required'))),
 
   addFavorite: Joi.object({ providerId: objectId.required() }),
   bulkFavorites: Joi.object({ providerIds: Joi.array().items(objectId).max(100).required() }),
@@ -330,6 +332,7 @@ const schemas = {
     businessName: str(150).min(2),
     businessLocation: str(200).allow('')
   }).min(1),
+  verifyEmail: Joi.object({ token: Joi.string().hex().length(64).required() }),
   changeEmail: Joi.object({ email: email.required(), password: Joi.string().max(128).required() }),
   deleteAccount: Joi.object({ password: Joi.string().max(128).required() }),
   savedAddress: Joi.object({
@@ -375,6 +378,49 @@ const schemas = {
     adminNote: str(1000).allow(''),
     hideReview: Joi.boolean()
   }).min(1),
+
+  // Lenient profile-edit guards: known fields are type/length checked (so a wrong type is a 400, not a
+  // Mongoose cast 500); unknown keys pass through untouched because the controllers whitelist what they read.
+  seekerProfileUpdate: Joi.object({
+    name: str(100).allow(''),
+    gender: Joi.string().valid('male', 'female', 'other', ''),
+    address: Joi.alternatives(str(300), Joi.object().unknown(true)).allow(''),
+    city: str(100).allow(''),
+    state: str(100).allow(''),
+    pinCode: str(10).allow(''),
+    profileImage: str(500).allow(''),
+    preferences: Joi.object().unknown(true)
+  }).unknown(true),
+  providerProfileUpdate: Joi.object({
+    businessName: str(150).allow(''),
+    description: str(1000).allow(''),
+    businessAddress: Joi.object().unknown(true),
+    experienceYears: Joi.number().min(0).max(80),
+    languages: Joi.array().items(str(50).allow('')).max(20),
+    startingPrice: Joi.number().min(0).max(1000000),
+    emergencyCharge: Joi.number().min(0).max(1000000),
+    extraChargeNote: str(500).allow(''),
+    service: Joi.object().unknown(true).allow(null),
+    subServices: Joi.array().max(100),
+    customService: Joi.object().unknown(true).allow(null),
+    services: Joi.array().max(100),
+    schedule: Joi.object().unknown(true)
+  }).unknown(true),
+  authProfileUpdate: Joi.object({
+    name: str(100),
+    gender: Joi.string().valid('male', 'female', 'other'),
+    address: Joi.object().unknown(true),
+    profileImage: str(500).allow(''),
+    businessName: str(150),
+    description: str(1000).allow(''),
+    experienceYears: Joi.number().min(0).max(80),
+    languages: Joi.array().items(str(50)).max(20),
+    startingPrice: Joi.number().min(0).max(1000000),
+    emergencyCharge: Joi.number().min(0).max(1000000),
+    extraChargeNote: str(500).allow('')
+  }).unknown(true),
+
+  payoutRequest: Joi.object({ amount: Joi.number().positive().max(10000000) }),
 
   aiChat: Joi.object({
     message: Joi.string().trim().min(1).max(2000).required(),

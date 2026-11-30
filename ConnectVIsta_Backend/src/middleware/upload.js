@@ -4,7 +4,7 @@ const { storage } = require('../config/cloudinary');
 const upload = multer({
   storage: storage,
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
+    fileSize: (parseInt(process.env.MAX_UPLOAD_MB, 10) || 5) * 1024 * 1024, // MAX_UPLOAD_MB (default 5)
     files: 5 // Maximum 5 files
   },
   fileFilter: (req, file, cb) => {

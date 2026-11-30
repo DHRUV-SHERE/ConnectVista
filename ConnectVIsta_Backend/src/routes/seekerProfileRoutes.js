@@ -10,7 +10,7 @@ const { validate, validateParams, schemas } = require('../middleware/validate');
 router.get('/profile', auth(['seeker']), seekerController.getSeekerProfile);
 
 // Create or update seeker profile
-router.put('/profile', auth(['seeker']), seekerController.updateSeekerProfile);
+router.put('/profile', auth(['seeker']), validate(schemas.seekerProfileUpdate, 'body', { stripUnknown: false }), seekerController.updateSeekerProfile);
 
 // Update live location coordinates
 router.post('/location', auth(['seeker']), validate(schemas.seekerLocation), seekerController.updateLocation);

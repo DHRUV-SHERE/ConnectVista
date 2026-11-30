@@ -151,16 +151,27 @@ exports.requestPayout = async (req, res) => {
     const settings = (await GlobalSettings.findOne().lean()) || { minPayoutAmount: 500 };
     const minPayoutAmount = settings.minPayoutAmount || 500;
 
-    if (provider.pendingEarnings < minPayoutAmount) {
-      return res.status(400).json({ 
-        success: false, 
-        message: `Minimum payout amount is ₹${minPayoutAmount}. Current pending: ₹${provider.pendingEarnings.toFixed(2)}` 
-      });
+    // Optional partial withdrawal: body.amount in [minPayoutAmount, pendingEarnings]; default = everything pending
+    const requested = req.body && req.body.amount !== undefined ? Math.round(Number(req.body.amount) * 100) / 100 : null;
+    if (requested !== null && (!Number.isFinite(requested) || requested <= 0)) {
+      return res.status(400).json({ success: false, message: 'Amount must be a positive number', errors: [{ field: 'amount', message: 'Amount must be a positive number' }] });
+    }
+    if (requested !== null && requested > provider.pendingEarnings) {
+      const message = `Amount cannot exceed your pending earnings of ₹${provider.pendingEarnings.toFixed(2)}`;
+      return res.status(400).json({ success: false, message, errors: [{ field: 'amount', message }] });
+    }
+    const wanted = requested !== null ? requested : provider.pendingEarnings;
+
+    if (wanted < minPayoutAmount) {
+      const message = requested !== null
+        ? `Minimum payout amount is ₹${minPayoutAmount}`
+        : `Minimum payout amount is ₹${minPayoutAmount}. Current pending: ₹${provider.pendingEarnings.toFixed(2)}`;
+      return res.status(400).json({ success: false, message, ...(requested !== null ? { errors: [{ field: 'amount', message }] } : {}) });
     }
 
     // Atomically reserve exactly the amount we read ($inc, not $set 0, so earnings that arrive
     // meanwhile are kept). The filter makes concurrent requests safe: only funds that exist are reserved.
-    const amount = provider.pendingEarnings;
+    const amount = wanted;
     const reserved = await ServiceProvider.findOneAndUpdate(
       { _id: provider._id, pendingEarnings: { $gte: amount } },
       { $inc: { pendingEarnings: -amount } },

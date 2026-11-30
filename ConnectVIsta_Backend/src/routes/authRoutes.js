@@ -11,6 +11,7 @@ router.post('/signup', signupLimiter, validate(schemas.signup), authController.s
 router.post('/login', authLimiter, validate(schemas.login), authController.login);
 router.post('/forgot-password', sensitiveLimiter, validate(schemas.forgotPassword), authController.forgotPassword);
 router.post('/reset-password', sensitiveLimiter, validate(schemas.resetPassword), authController.resetPassword);
+router.post('/verify-email', sensitiveLimiter, validate(schemas.verifyEmail), accountController.verifyEmailChange);
 router.post('/refresh-token', authLimiter, authController.refreshToken);
 router.post('/logout', authController.logout);
 router.post('/logout-all', auth(), authController.logoutAll);
@@ -19,7 +20,7 @@ router.post('/logout-all', auth(), authController.logoutAll);
 router.get('/sessions', auth(), accountController.listSessions);
 router.delete('/sessions/:id', validateParams(['id']), auth(), accountController.revokeSession);
 router.get('/profile', auth(), authController.getProfile);
-router.put('/profile', auth(), authController.updateProfile);
+router.put('/profile', auth(), validate(schemas.authProfileUpdate, 'body', { stripUnknown: false }), authController.updateProfile);
 router.put('/change-password', sensitiveLimiter, auth(), validate(schemas.changePassword), authController.changePassword);
 
 module.exports = router;

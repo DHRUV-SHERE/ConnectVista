@@ -17,6 +17,8 @@ const Review = require('../models/Review');
 const Report = require('../models/Report');
 const Service = require('../models/Service');
 const Notification = require('../models/Notification');
+const PayoutRequest = require('../models/PayoutRequest');
+const Payment = require('../models/Payment');
 const catchAsync = require('../utils/catchAsync');
 const cache = require('../utils/cache');
 const socketManager = require('../utils/socketManager');
@@ -86,7 +88,11 @@ exports.getDashboard = catchAsync(async (req, res) => {
     recentUsers,
     recentVerifications,
     recentSupport,
-    recentContacts
+    recentContacts,
+    pendingPayouts,
+    refundRequired,
+    pendingServiceRequests,
+    activeSubscriptions
   ] = await Promise.all([
     User.aggregate([{ $group: { _id: { role: '$role', active: '$isActive' }, count: { $sum: 1 } } }]),
     ServiceProvider.aggregate([{ $group: { _id: '$verificationStatus', count: { $sum: 1 } } }]),
@@ -126,7 +132,11 @@ exports.getDashboard = catchAsync(async (req, res) => {
     User.find({ role: { $in: ['seeker', 'provider'] } }).select('email role createdAt').sort({ createdAt: -1 }).limit(8).lean(),
     ProviderVerification.find().select('overallStatus createdAt providerId').populate('providerId', 'businessName').sort({ createdAt: -1 }).limit(8).lean(),
     ProviderSupportRequest.find().select('title priority status createdAt').sort({ createdAt: -1 }).limit(8).lean(),
-    ContactSubmission.find().select('name subject status createdAt').sort({ createdAt: -1 }).limit(8).lean()
+    ContactSubmission.find().select('name subject status createdAt').sort({ createdAt: -1 }).limit(8).lean(),
+    PayoutRequest.countDocuments({ status: { $in: ['pending', 'processing'] } }),
+    Payment.countDocuments({ refundRequired: true, refundStatus: { $ne: 'refunded' } }),
+    ProviderService.countDocuments({ 'customService.status': 'pending' }),
+    Subscription.countDocuments({ status: 'active', endDate: { $gt: new Date() } })
   ]);
 
   const users = { total: 0, active: 0, inactive: 0, seekers: 0, providers: 0, admins: 0 };
@@ -202,7 +212,11 @@ exports.getDashboard = catchAsync(async (req, res) => {
         pendingVerifications,
         openSupportTickets: openSupport,
         pendingContacts,
-        openReports
+        openReports,
+        pendingPayouts,
+        refundRequired,
+        pendingServiceRequests,
+        activeSubscriptions
       },
       revenue: {
         platformFees: platformRevenueTotal[0]?.total || 0,
@@ -565,14 +579,17 @@ exports.getAdminNotifications = catchAsync(async (req, res) => {
   else if (req.query.isRead === 'false') filter.isRead = false;
   applyDateRange(filter, req.query, 'createdAt');
 
-  const [notifications, total, unreadCount, verifications, supportTickets, contacts, reports] = await Promise.all([
+  const [notifications, total, unreadCount, verifications, supportTickets, contacts, reports, payouts, refunds, serviceRequests] = await Promise.all([
     Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Notification.countDocuments(filter),
     Notification.countDocuments({ userId: req.user.id, category: 'admin', isRead: false }),
     ProviderVerification.countDocuments({ overallStatus: 'pending' }),
-    ProviderSupportRequest.countDocuments({ status: 'open' }),
+    ProviderSupportRequest.countDocuments({ status: { $in: ['open', 'in-progress'] } }),
     ContactSubmission.countDocuments({ status: 'pending' }),
-    Report.countDocuments({ status: 'open' })
+    Report.countDocuments({ status: 'open' }),
+    PayoutRequest.countDocuments({ status: { $in: ['pending', 'processing'] } }),
+    Payment.countDocuments({ refundRequired: true, refundStatus: { $ne: 'refunded' } }),
+    ProviderService.countDocuments({ 'customService.status': 'pending' })
   ]);
 
   res.json({
@@ -580,7 +597,16 @@ exports.getAdminNotifications = catchAsync(async (req, res) => {
     data: notifications,
     pagination: buildPagination(total, page, limit),
     unreadCount,
-    pending: { verifications, supportTickets, contacts, reports, total: verifications + supportTickets + contacts + reports }
+    pending: {
+      verifications,
+      supportTickets,
+      contacts,
+      reports,
+      payouts,
+      refunds,
+      serviceRequests,
+      total: verifications + supportTickets + contacts + reports + payouts + refunds + serviceRequests
+    }
   });
 });
 

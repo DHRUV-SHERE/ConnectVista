@@ -11,7 +11,9 @@ const https = require('https');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..', '..');
-const TEST_DB = 'ConnectVista_test';
+// TEST_DB_SUFFIX lets parallel runners use separate databases (ConnectVista_test_<suffix>)
+const SUFFIX = (process.env.TEST_DB_SUFFIX || '').replace(/[^a-z0-9]/gi, '').slice(0, 12);
+const TEST_DB = SUFFIX ? `ConnectVista_test_${SUFFIX}` : 'ConnectVista_test';
 const REAL_DB = 'ConnectVista';
 
 require('dotenv').config({ path: path.join(ROOT, '.env'), quiet: true });
@@ -156,9 +158,10 @@ const geocoding = require(path.join(ROOT, 'src/services/geocodingService'));
 geocoding.getCoordinatesFromAddress = async () => ({ type: 'Point', coordinates: [77.5946, 12.9716] });
 
 const emailService = require(path.join(ROOT, 'src/services/emailService'));
-const emailState = { configured: false, sent: [] };
+const emailState = { configured: false, sent: [], mail: [] };
 emailService.isConfigured = () => emailState.configured;
 emailService.sendPasswordResetEmail = async (m) => { emailState.sent.push(m); };
+emailService.sendEmail = async (m) => { emailState.mail.push(m); };
 
 fs.readdirSync(path.join(ROOT, 'src/models'))
   .filter((f) => f.endsWith('.js') && f !== 'index.js')

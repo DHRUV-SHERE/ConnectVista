@@ -8,7 +8,7 @@ const User = require('../models/User');
 const socketManager = require('../utils/socketManager');
 const logger = require('../utils/logger');
 
-const MUTABLE_CATEGORIES = ['booking', 'payment', 'review', 'promotion'];
+const MUTABLE_CATEGORIES = ['booking', 'payment', 'review', 'chat', 'promotion'];
 
 /** Returns true when the user wants this category/channel (defaults to true on any lookup problem). */
 const isAllowed = async (userId, category, channel = 'inApp') => {

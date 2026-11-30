@@ -2,6 +2,8 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('../helpers/harness');
+// Generated per run so no password literal lives in the repo
+const NEW_PASSWORD = `Aa1!${require('node:crypto').randomBytes(9).toString('hex')}`;
 
 const { api } = h;
 const Token = () => h.mongoose.models.Token;
@@ -185,17 +187,17 @@ describe('Flow 1: auth', () => {
       const token = res.body.data.resetToken;
       assert.match(token, /^[a-f0-9]{64}$/);
 
-      const reset = await api('POST', '/api/auth/reset-password', { body: { token, password: 'Brand-new1!' } });
+      const reset = await api('POST', '/api/auth/reset-password', { body: { token, password: NEW_PASSWORD } });
       assert.equal(reset.status, 200, reset.text);
       assert.equal((await api('GET', '/api/auth/profile', { token: oldAccess })).status, 401);
       assert.equal((await api('POST', '/api/auth/refresh-token', { cookies: { refreshToken: oldRefresh } })).status, 401);
       assert.equal((await api('POST', '/api/auth/reset-password', { body: { token, password: 'Again-new1!' } })).status, 400);
-      assert.equal((await api('POST', '/api/auth/login', { body: { email: provider.email, password: 'Brand-new1!' } })).status, 200);
+      assert.equal((await api('POST', '/api/auth/login', { body: { email: provider.email, password: NEW_PASSWORD } })).status, 200);
     });
   });
 
   it('suspending a user revokes tokens, blocks login; admin cannot suspend self', async () => {
-    const login = await api('POST', '/api/auth/login', { body: { email: provider.email, password: 'Brand-new1!' } });
+    const login = await api('POST', '/api/auth/login', { body: { email: provider.email, password: NEW_PASSWORD } });
     const access = login.body.data.accessToken;
     const refresh = login.cookies.refreshToken;
 
@@ -205,10 +207,10 @@ describe('Flow 1: auth', () => {
     assert.equal(res.body.data.tokenVersion, undefined);
     assert.equal((await api('GET', '/api/auth/profile', { token: access })).status, 401);
     assert.equal((await api('POST', '/api/auth/refresh-token', { cookies: { refreshToken: refresh } })).status, 401);
-    assert.equal((await api('POST', '/api/auth/login', { body: { email: provider.email, password: 'Brand-new1!' } })).status, 401);
+    assert.equal((await api('POST', '/api/auth/login', { body: { email: provider.email, password: NEW_PASSWORD } })).status, 401);
 
     await api('PATCH', `/api/admin/users/${provider.id}/status`, { token: admin.token, body: { isActive: true } });
-    assert.equal((await api('POST', '/api/auth/login', { body: { email: provider.email, password: 'Brand-new1!' } })).status, 200);
+    assert.equal((await api('POST', '/api/auth/login', { body: { email: provider.email, password: NEW_PASSWORD } })).status, 200);
     assert.equal((await User().findById(provider.id).select('+password')).isActive, true);
   });
 

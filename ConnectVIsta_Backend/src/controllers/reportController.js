@@ -96,7 +96,7 @@ exports.createReport = catchAsync(async (req, res) => {
     title: 'New report',
     message: `A ${req.user.role} reported a ${targetType} (${reason})`,
     type: 'warning',
-    actionUrl: '/reports',
+    actionUrl: '/admin/reports',
     metadata: { kind: 'report', reportId: report._id }
   });
   res.status(201).json({ success: true, message: 'Report submitted. Our team will review it.', data: report });

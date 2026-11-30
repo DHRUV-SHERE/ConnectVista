@@ -246,10 +246,11 @@ const effects = {
   },
 
   async subscription(payment, paymentId) {
-    const provider = await ServiceProvider.findOne({ userId: payment.userId }).select('_id');
+    const provider = await ServiceProvider.findOne({ userId: payment.userId }).select('_id businessName name');
     if (!provider) throw new Error('Provider not found for subscription');
 
     let subscription = await Subscription.findOne({ paymentId: payment._id });
+    let created = false;
     if (!subscription) {
       // Early renewal extends from the current end date instead of discarding the remaining days
       const current = await Subscription.findOne({
@@ -279,6 +280,7 @@ const effects = {
           },
           endDate
         });
+        created = true;
       } catch (err) {
         if (!isDup(err)) throw err;
         subscription = await Subscription.findOne({ paymentId: payment._id }); // concurrent run created it
@@ -295,6 +297,28 @@ const effects = {
       { _id: provider._id },
       { currentPlan: subscription.plan, planExpiresAt: subscription.endDate }
     );
+
+    // Only the run that actually created the subscription notifies (replays / webhook + client verify stay quiet)
+    if (created) {
+      const who = provider.businessName || provider.name || 'A provider';
+      const planLabel = `${subscription.plan} (${subscription.duration})`;
+      await notifyAdmins({
+        title: 'New subscription purchased',
+        message: `${who} subscribed to the ${planLabel} plan for Rs ${subscription.amount}.`,
+        type: 'success',
+        actionUrl: '/admin/subscriptions',
+        metadata: { kind: 'subscription_purchased', subscriptionId: subscription._id, providerId: provider._id }
+      });
+      await createNotification({
+        userId: payment.userId,
+        title: 'Subscription active',
+        message: `Your ${planLabel} plan is active until ${subscription.endDate.toISOString().slice(0, 10)}.`,
+        category: 'payment',
+        type: 'success',
+        actionUrl: '/service-provider/subscription',
+        metadata: { kind: 'subscription_purchased', subscriptionId: subscription._id }
+      });
+    }
     return subscription;
   }
 };

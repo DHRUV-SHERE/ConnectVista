@@ -6,6 +6,8 @@ const Service = require('../models/Service');
 const Token = require('../models/Token');
 const { generateTokens, verifyRefreshToken, hashToken } = require('../utils/jwtUtils');
 const emailService = require('../services/emailService');
+const transactionalEmail = require('../services/transactionalEmail');
+const { notifyAdmins } = require('../services/notificationService');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const geocodingService = require('../services/geocodingService');
@@ -332,6 +334,19 @@ if (role === 'seeker') {
     // Generate tokens (refresh token is stored hashed)
     const { accessToken, refreshToken } = await issueRefreshToken(req, user);
 
+    // Welcome mail (fire-and-forget; never blocks or fails registration)
+    transactionalEmail.welcome({ userId: user._id, name: profileData.name, role: user.role });
+    if (user.role === 'provider') {
+      // New providers need verification: surface them in the admin bell (fire-and-forget)
+      notifyAdmins({
+        title: 'New provider registered',
+        message: `${profileData.businessName || profileData.name || 'A provider'} signed up and will need verification.`,
+        type: 'info',
+        actionUrl: '/admin/verification',
+        metadata: { kind: 'provider_signup', userId: user._id }
+      });
+    }
+
     // Set refresh token in cookie
     res.cookie('refreshToken', refreshToken, refreshCookieOptions());
 
@@ -354,16 +369,18 @@ if (role === 'seeker') {
 
     let errorMessage = 'Server error during registration';
     let statusCode = 500;
+    let fieldErrors;
 
     if (error.name === 'ValidationError') {
       errorMessage = Object.values(error.errors).map(err => err.message).join(', ');
+      fieldErrors = Object.entries(error.errors).map(([field, e]) => ({ field, message: e.message }));
       statusCode = 400;
     } else if (error.code === 11000) {
       errorMessage = /phone/.test(error.message) ? 'Phone number already exists' : 'Email already exists';
       statusCode = 400;
     }
 
-    res.status(statusCode).json({ success: false, message: errorMessage });
+    res.status(statusCode).json({ success: false, message: errorMessage, ...(fieldErrors ? { errors: fieldErrors } : {}) });
   }
 };
 
