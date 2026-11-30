@@ -46,7 +46,7 @@ function ReviewForm({ booking, onClose, onSuccess }) {
     if (rating === 0) return toast.error("Choose a star rating");
     setIsSubmitting(true);
     try {
-      const response = await serviceAPI.submitReview({ bookingId: booking._id, rating, reviewText });
+      const response = await serviceAPI.submitReview({ bookingId: booking._id, rating, reviewText: reviewText.trim() || (selectedTags.length ? `Highlights: ${selectedTags.join(", ")}` : "") });
       if (response.success) {
         toast.success("Thanks, your review is live");
         onSuccess?.();

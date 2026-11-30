@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import NeedSupportModal from '../../components/NeedSupportModal';
 import { Button, Card, Badge, Select, Skeleton, EmptyState, PageHeader, StatCard } from '../../components/ui';
 import { BOOKING_STATUS, inr } from '../../components/ServiceProvider/providerUtils';
+import { formatTime, formatDate, contactOf } from '../../components/ServiceProvider/BookingsUtils';
 
 // recharts is heavy: loaded only when this page renders charts
 const PerformanceChart = lazy(() => import('../../components/ServiceProvider/PerformanceChart'));
@@ -88,6 +89,47 @@ const RecentCard = memo(function RecentCard({ s, onOpen }) {
   );
 });
 
+const todayKey = () => ymd(new Date());
+
+/** Compact list used by "Today" and "Needs your response". */
+function AgendaCard({ title, subtitle, items, loading, empty, to, cta, showDate }) {
+  return (
+    <Card padding="none" className="overflow-hidden">
+      <div className="flex items-start justify-between gap-3 p-4 sm:p-5">
+        <div>
+          <h2 className="text-h3 font-semibold text-ink">{title}</h2>
+          <p className="text-sm text-ink-3">{subtitle}</p>
+        </div>
+        <Link to={to} className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-brand hover:underline">
+          {cta} <ChevronRight size={16} aria-hidden="true" />
+        </Link>
+      </div>
+      {loading ? (
+        <div className="flex flex-col gap-3 p-5 pt-0" aria-busy="true">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+      ) : items.length === 0 ? (
+        <p className="px-5 pb-6 text-sm text-ink-3">{empty}</p>
+      ) : (
+        <ul>
+          {items.map((b) => (
+            <li key={b._id} className="border-t border-line">
+              <Link to="/service-provider/bookings" className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2/60 sm:px-5">
+                <span className="tnum w-20 shrink-0 text-sm font-semibold text-ink">{showDate ? formatDate(b.bookingDate).replace(/^\w+, /, '').replace(/,? \d{4}$/, '') : formatTime(b.bookingTime)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-ink">{b.seekerId?.name || 'Customer'}</span>
+                  <span className="block truncate text-xs text-ink-3">
+                    {showDate ? formatTime(b.bookingTime) : [b.serviceAddress?.city, contactOf(b.seekerId).phone].filter(Boolean).join(' · ') || 'Booking'}
+                  </span>
+                </span>
+                <Badge tone={(BOOKING_STATUS[b.status] || {}).tone || 'neutral'} dot>{(BOOKING_STATUS[b.status] || {}).label || b.status}</Badge>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 const ACTIONS = [
   { icon: Calendar, label: 'Bookings', to: '/service-provider/bookings' },
   { icon: MessageSquare, label: 'Messages', to: '/service-provider/chat' },
@@ -113,6 +155,8 @@ const ProviderDashboard = () => {
   const [chartsLoading, setChartsLoading] = useState(true);
   const [walletBalance, setWalletBalance] = useState(0);
   const [showSupport, setShowSupport] = useState(false);
+  const [today, setToday] = useState(null);
+  const [pendingReqs, setPendingReqs] = useState(null);
   const alive = useRef(true);
 
   const load = useCallback(async (isRefresh = false) => {
@@ -164,6 +208,26 @@ const ProviderDashboard = () => {
   useEffect(() => { loadPerf(timeRange); }, [timeRange, loadPerf]);
   useEffect(() => { loadRevenue(); }, [loadRevenue]);
 
+  // agenda: today's jobs and requests waiting for a response
+  const loadAgenda = useCallback(async () => {
+    try {
+      const k = todayKey();
+      const [t, p] = await Promise.all([
+        providerBookingsAPI.list({ from: k, to: k, limit: 20 }),
+        providerBookingsAPI.list({ status: 'pending', limit: 5 }),
+      ]);
+      if (!alive.current) return;
+      const openToday = (t?.data?.bookings || [])
+        .filter((b) => ['accepted', 'confirmed', 'in-progress'].includes(b.status))
+        .sort((a, b) => String(a.bookingTime).localeCompare(String(b.bookingTime)));
+      setToday(openToday);
+      setPendingReqs(p?.data?.bookings || []);
+    } catch {
+      if (alive.current) { setToday([]); setPendingReqs([]); }
+    }
+  }, []);
+  useEffect(() => { loadAgenda(); }, [loadAgenda]);
+
   useEffect(() => {
     alive.current = true;
     load();
@@ -212,7 +276,7 @@ const ProviderDashboard = () => {
         actions={
           <>
             <Button variant="secondary" size="sm" iconLeft={<Headset size={16} />} onClick={() => setShowSupport(true)}>Support</Button>
-            <Button variant="secondary" size="sm" loading={refreshing} iconLeft={<RefreshCw size={16} />} onClick={() => { load(true); loadPerf(timeRange, true); loadRevenue(); }}>Refresh</Button>
+            <Button variant="secondary" size="sm" loading={refreshing} iconLeft={<RefreshCw size={16} />} onClick={() => { load(true); loadPerf(timeRange, true); loadRevenue(); loadAgenda(); }}>Refresh</Button>
           </>
         }
         className="mb-0!"
@@ -242,6 +306,28 @@ const ProviderDashboard = () => {
 
       <section aria-label="Key figures" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((s) => <StatCard key={s.label} loading={loading} {...s} />)}
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2" aria-label="Today and pending requests">
+        <AgendaCard
+          title="Today's schedule"
+          subtitle="Accepted jobs for today"
+          items={today || []}
+          loading={today === null}
+          empty="Nothing scheduled for today."
+          to="/service-provider/bookings"
+          cta="Open bookings"
+        />
+        <AgendaCard
+          title="Needs your response"
+          subtitle="New requests waiting for you"
+          items={pendingReqs || []}
+          loading={pendingReqs === null}
+          empty="You are all caught up. No pending requests."
+          to="/service-provider/bookings"
+          cta="Review"
+          showDate
+        />
       </section>
 
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2" aria-label="Charts">

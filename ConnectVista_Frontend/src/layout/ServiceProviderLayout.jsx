@@ -8,6 +8,23 @@ import ServiceProviderSidebar from '../components/ServiceProvider/ServiceProvide
 import ScrollToTop from '../components/Common/ScrollToTop';
 import ThemeToggle from '../components/Common/ThemeToggle';
 import { Brand } from '../components/Common/CommonNavbar';
+import SEO from '../components/SEO';
+
+const TITLES = {
+  dashboard: 'Dashboard',
+  profile: 'Profile',
+  services: 'Services & pricing',
+  bookings: 'Bookings',
+  reviews: 'Reviews',
+  notifications: 'Notifications',
+  subscription: 'Subscription',
+  wallet: 'Wallet & earnings',
+  invoices: 'Invoices',
+  'support-requests': 'Support',
+  chat: 'Messages',
+  settings: 'Settings',
+};
+const titleFor = (pathname) => TITLES[pathname.split('/')[2] || 'dashboard'] || 'Provider area';
 
 const KEY = 'sp-sidebar-collapsed';
 const readCollapsed = () => {
@@ -37,6 +54,7 @@ const ServiceProviderLayout = () => {
 
   return (
     <div className="min-h-dvh bg-bg text-ink">
+      <SEO title={titleFor(pathname)} noindex />
       <a href="#provider-main" className="sr-only-focusable fixed left-3 top-3 z-[60] rounded-control bg-brand-solid px-3 py-2 text-sm font-semibold text-on-brand">
         Skip to content
       </a>

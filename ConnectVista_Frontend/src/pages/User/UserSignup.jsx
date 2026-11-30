@@ -4,6 +4,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { Eye, EyeOff, Mail, Lock, User, Phone, MapPin, ArrowRight, ArrowLeft, Check } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import AuthShell from "../../components/Common/AuthShell";
+import PasswordStrength from "../../components/Common/PasswordStrength";
 import Stepper from "../../components/Common/Stepper";
 import { Button, Input, Select, Textarea } from "../../components/ui";
 
@@ -201,6 +202,7 @@ export default function ServiceSeekerSignup() {
               iconRight={pwToggle(showPassword, () => setShowPassword(!showPassword), "password")}
               {...field("password")}
             />
+            <PasswordStrength value={formData.password} />
             <Input
               label="Confirm password"
               type={showConfirmPassword ? "text" : "password"}

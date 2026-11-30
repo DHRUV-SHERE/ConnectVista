@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Send, Search, ArrowLeft, MessageSquare, AlertCircle, RotateCw, X, WifiOff } from 'lucide-react';
+import { Send, Search, ArrowLeft, MessageSquare, AlertCircle, RotateCw, X, WifiOff, Paperclip, FileText } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import chatAPI from '../../services/chatService';
 import toast from 'react-hot-toast';
-import { Button, EmptyState, Skeleton, cx } from '../../components/ui';
+import { Button, EmptyState, Modal, Skeleton, cx } from '../../components/ui';
 import ChatQuickReplies from '../../components/ServiceProvider/ChatQuickReplies';
 
 const formatTime = (dateString) => {
@@ -87,6 +87,20 @@ const ConversationItem = memo(function ConversationItem({ chat, active, onSelect
   );
 });
 
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_ATTACHMENTS = 5;
+const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';
+const ALLOWED_TYPES = ACCEPT.split(',');
+const isImage = (a) => /^image\//.test(a?.fileType || '');
+
+const formatSize = (bytes) => {
+  if (!bytes && bytes !== 0) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const lastMessageText = (m) => m?.message || (m?.attachments?.length ? 'Sent an attachment' : '');
+
 const receipt = (msg) => {
   if (msg.status === 'sending') return 'Sending...';
   if (msg.isRead) return 'Seen';
@@ -94,8 +108,52 @@ const receipt = (msg) => {
   return 'Sent';
 };
 
-const MessageBubble = memo(function MessageBubble({ msg, isMine, showReceipt, onRetry, onDiscard }) {
+const AttachmentList = ({ attachments, isMine, onOpenImage, onMediaLoad }) => (
+  <div className="mb-1.5 flex flex-col gap-1.5">
+    {attachments.map((a, i) =>
+      isImage(a) ? (
+        <button
+          key={`${a.fileUrl}-${i}`}
+          type="button"
+          onClick={() => onOpenImage(a)}
+          aria-label={`View image ${a.fileName || ''}`.trim()}
+          className="block cursor-zoom-in overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        >
+          <img
+            src={a.fileUrl}
+            alt={a.fileName || 'Image attachment'}
+            width="224"
+            height="176"
+            loading="lazy"
+            onLoad={onMediaLoad}
+            className="h-44 w-56 max-w-full bg-surface-2 object-cover"
+          />
+        </button>
+      ) : (
+        <a
+          key={`${a.fileUrl}-${i}`}
+          href={a.fileUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cx(
+            'flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+            isMine ? 'border-on-brand/30 bg-on-brand/10 text-on-brand' : 'border-line bg-surface-2 text-ink'
+          )}
+        >
+          <FileText size={20} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0">
+            <span className="block max-w-[14rem] truncate font-medium">{a.fileName || 'Document.pdf'}</span>
+            <span className="block text-xs opacity-75">PDF{a.size ? ` · ${formatSize(a.size)}` : ''} · Opens in a new tab</span>
+          </span>
+        </a>
+      )
+    )}
+  </div>
+);
+
+const MessageBubble = memo(function MessageBubble({ msg, isMine, showReceipt, onRetry, onDiscard, onOpenImage, onMediaLoad }) {
   const failed = msg.status === 'failed';
+  const attachments = msg.attachments || [];
   return (
     <div className={cx('flex flex-col', isMine ? 'items-end' : 'items-start')}>
       <div
@@ -106,7 +164,8 @@ const MessageBubble = memo(function MessageBubble({ msg, isMine, showReceipt, on
           failed && 'ring-2 ring-danger'
         )}
       >
-        <p className="whitespace-pre-wrap break-words text-[0.95rem] leading-snug">{msg.message}</p>
+        {attachments.length > 0 && <AttachmentList attachments={attachments} isMine={isMine} onOpenImage={onOpenImage} onMediaLoad={onMediaLoad} />}
+        {msg.message && <p className="whitespace-pre-wrap break-words text-[0.95rem] leading-snug">{msg.message}</p>}
         <span className={cx('tnum mt-1 block text-right text-[0.6875rem]', isMine ? 'text-on-brand/75' : 'text-ink-3')}>
           {formatTime(msg.createdAt)}{isMine && !failed && (showReceipt || msg.status) ? ` · ${receipt(msg)}` : ''}
         </span>
@@ -166,6 +225,8 @@ const Chat = () => {
   const [hasMore, setHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [otherTyping, setOtherTyping] = useState(false);
+  const [pending, setPending] = useState([]); // composer attachments: { id, file, previewUrl, status, progress, data }
+  const [lightbox, setLightbox] = useState(null);
 
   const typingClearRef = useRef(null); // auto-clears the remote typing indicator
   const typingEmitRef = useRef({ active: false, timer: null }); // local debounce for stop_typing
@@ -175,6 +236,8 @@ const Chat = () => {
   const scrollerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const uploadsRef = useRef(new Map()); // attachment id -> AbortController
   useEffect(() => { activeIdRef.current = activeBookingId; }, [activeBookingId]);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
@@ -349,7 +412,7 @@ const Chat = () => {
         if (!prev.some((c) => c.bookingId === bookingId)) { fetchConversations({ silent: true }); return prev; }
         return prev
           .map((c) => (c.bookingId === bookingId
-            ? { ...c, lastMessage: message.message, lastMessageTime: message.createdAt, unreadCount: mine || bookingId === activeIdRef.current ? c.unreadCount : (c.unreadCount || 0) + 1 }
+            ? { ...c, lastMessage: lastMessageText(message), lastMessageTime: message.createdAt, unreadCount: mine || bookingId === activeIdRef.current ? c.unreadCount : (c.unreadCount || 0) + 1 }
             : c))
           .sort((a, b) => new Date(b.lastMessageTime) - new Date(a.lastMessageTime));
       });
@@ -371,12 +434,12 @@ const Chat = () => {
   }, [newMessage, activeBookingId]);
 
   // Optimistic send: show immediately, reconcile with the server copy (same clientId), allow retry on failure.
-  const deliver = useCallback(async (bookingId, text, clientId) => {
+  const deliver = useCallback(async (bookingId, text, clientId, attachments) => {
     try {
-      const response = await chatAPI.sendMessage({ bookingId, message: text, clientId });
+      const response = await chatAPI.sendMessage({ bookingId, message: text, clientId, ...(attachments?.length ? { attachments } : {}) });
       if (response.success) {
         if (activeIdRef.current === bookingId) setMessages((prev) => mergeIncoming(prev, [response.data]));
-        setConversations((prev) => prev.map((c) => (c.bookingId === bookingId ? { ...c, lastMessage: text, lastMessageTime: response.data.createdAt } : c)));
+        setConversations((prev) => prev.map((c) => (c.bookingId === bookingId ? { ...c, lastMessage: lastMessageText(response.data), lastMessageTime: response.data.createdAt } : c)));
       }
     } catch (error) {
       if (activeIdRef.current === bookingId) {
@@ -386,21 +449,96 @@ const Chat = () => {
     }
   }, []);
 
+  const uploading = pending.some((p) => p.status === 'uploading');
+  const readyAttachments = pending.filter((p) => p.status === 'done');
+  const hasUploadError = pending.some((p) => p.status === 'error');
+  const canSend = (newMessage.trim().length > 0 || readyAttachments.length > 0) && !uploading && !hasUploadError;
+
+  const clearPending = useCallback(() => {
+    uploadsRef.current.forEach((ctrl) => ctrl.abort());
+    uploadsRef.current.clear();
+    setPending((prev) => { prev.forEach((p) => p.previewUrl && URL.revokeObjectURL(p.previewUrl)); return []; });
+  }, []);
+
+  // Drafts do not carry over between conversations
+  useEffect(() => { clearPending(); }, [activeBookingId, clearPending]);
+  useEffect(() => clearPending, [clearPending]);
+
+  const startUpload = useCallback(async (item, bookingId) => {
+    const ctrl = new AbortController();
+    uploadsRef.current.set(item.id, ctrl);
+    const patch = (fields) => setPending((prev) => prev.map((p) => (p.id === item.id ? { ...p, ...fields } : p)));
+    patch({ status: 'uploading', progress: 0, error: '' });
+    try {
+      const res = await chatAPI.uploadAttachment(bookingId, item.file, { signal: ctrl.signal, onProgress: (progress) => patch({ progress }) });
+      patch({ status: 'done', progress: 100, data: res.data });
+    } catch (error) {
+      if (error?.code === 'ERR_CANCELED') return;
+      patch({ status: 'error', error: error?.userMessage || error?.response?.data?.message || 'Upload failed' });
+    } finally {
+      uploadsRef.current.delete(item.id);
+    }
+  }, []);
+
+  const handleFiles = (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || !activeBookingId) return;
+    const room = MAX_ATTACHMENTS - pending.length;
+    if (room <= 0) { toast.error(`You can attach up to ${MAX_ATTACHMENTS} files per message.`); return; }
+    const accepted = [];
+    files.forEach((file) => {
+      if (!ALLOWED_TYPES.includes(file.type)) toast.error(`${file.name}: only JPG, PNG, WebP images and PDF files are allowed.`);
+      else if (file.size > MAX_FILE_BYTES) toast.error(`${file.name} is larger than 8 MB.`);
+      else if (file.size === 0) toast.error(`${file.name} is empty.`);
+      else accepted.push(file);
+    });
+    if (accepted.length > room) toast.error(`Only ${room} more file${room === 1 ? '' : 's'} could be added.`);
+    const items = accepted.slice(0, room).map((file) => ({
+      id: newClientId(),
+      file,
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+      status: 'uploading',
+      progress: 0,
+    }));
+    if (!items.length) return;
+    setPending((prev) => [...prev, ...items]);
+    items.forEach((item) => startUpload(item, activeBookingId));
+  };
+
+  const removePending = (id) => {
+    uploadsRef.current.get(id)?.abort();
+    uploadsRef.current.delete(id);
+    setPending((prev) => {
+      const gone = prev.find((p) => p.id === id);
+      if (gone?.previewUrl) URL.revokeObjectURL(gone.previewUrl);
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
   const sendCurrent = () => {
     const text = newMessage.trim();
-    if (!text || !activeBookingId) return;
+    if (!activeBookingId || !canSend) return;
+    const attachments = readyAttachments.map((p) => p.data);
     const clientId = newClientId();
     stopTyping();
     setNewMessage('');
     stickRef.current = true;
-    setMessages((prev) => [...prev, { _id: `local-${clientId}`, clientId, bookingId: activeBookingId, senderId: myId, message: text, createdAt: new Date().toISOString(), status: 'sending' }]);
-    deliver(activeBookingId, text, clientId);
+    setMessages((prev) => [...prev, { _id: `local-${clientId}`, clientId, bookingId: activeBookingId, senderId: myId, message: text, attachments, createdAt: new Date().toISOString(), status: 'sending' }]);
+    // uploaded files now belong to the message; only revoke local previews (do not abort)
+    setPending((prev) => { prev.forEach((p) => p.previewUrl && URL.revokeObjectURL(p.previewUrl)); return []; });
+    deliver(activeBookingId, text, clientId, attachments);
   };
 
   const retryMessage = useCallback((msg) => {
     setMessages((prev) => prev.map((m) => (m.clientId === msg.clientId ? { ...m, status: 'sending' } : m)));
-    deliver(msg.bookingId, msg.message, msg.clientId);
+    deliver(msg.bookingId, msg.message, msg.clientId, msg.attachments);
   }, [deliver]);
+
+  const openImage = useCallback((a) => setLightbox(a), []);
+  const onMediaLoad = useCallback(() => {
+    if (stickRef.current) messagesEndRef.current?.scrollIntoView({ block: 'end' });
+  }, []);
 
   const discardMessage = useCallback((msg) => {
     setMessages((prev) => prev.filter((m) => !(m.clientId === msg.clientId && m.status)));
@@ -586,7 +724,7 @@ const Chat = () => {
                         <span className="rounded-full bg-surface-2 px-3 py-1 text-xs font-medium text-ink-3">{item.label}</span>
                       </div>
                     ) : (
-                      <MessageBubble key={item.id} msg={item.msg} isMine={item.isMine} showReceipt={item.id === lastMineId} onRetry={retryMessage} onDiscard={discardMessage} />
+                      <MessageBubble key={item.id} msg={item.msg} isMine={item.isMine} showReceipt={item.id === lastMineId} onRetry={retryMessage} onDiscard={discardMessage} onOpenImage={openImage} onMediaLoad={onMediaLoad} />
                     )
                   )}
                 </div>
@@ -613,7 +751,73 @@ const Chat = () => {
               ) : (
                 <>
                   {isProvider && <ChatQuickReplies onPick={pickReply} />}
-                  <form onSubmit={handleSendMessage} className="flex items-end gap-2 border-t border-line p-3 sm:p-4">
+                  {pending.length > 0 && (
+                    <ul className="flex gap-2 overflow-x-auto border-t border-line px-3 pb-1 pt-3 sm:px-4" aria-label="Attachments to send">
+                      {pending.map((p) => (
+                        <li key={p.id} className="relative shrink-0">
+                          <div
+                            className={cx(
+                              'flex h-16 w-32 items-center gap-2 overflow-hidden rounded-control border bg-surface-2 text-xs text-ink-2',
+                              p.status === 'error' ? 'border-danger' : 'border-line'
+                            )}
+                          >
+                            {p.previewUrl ? (
+                              <img src={p.previewUrl} alt="" className="size-16 shrink-0 object-cover" />
+                            ) : (
+                              <FileText size={22} aria-hidden="true" className="ml-2.5 shrink-0 text-brand" />
+                            )}
+                            <span className="min-w-0 pr-1.5">
+                              <span className="block truncate font-medium text-ink">{p.file.name}</span>
+                              <span className={cx('block truncate', p.status === 'error' && 'text-danger')}>
+                                {p.status === 'uploading' ? `Uploading ${p.progress}%` : p.status === 'error' ? 'Failed' : formatSize(p.file.size)}
+                              </span>
+                            </span>
+                          </div>
+                          {p.status === 'uploading' && (
+                            <span className="absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-control bg-line" role="progressbar" aria-label={`Uploading ${p.file.name}`} aria-valuenow={p.progress} aria-valuemin={0} aria-valuemax={100}>
+                              <span className="block h-full bg-brand-solid transition-[width]" style={{ width: `${p.progress}%` }} />
+                            </span>
+                          )}
+                          {p.status === 'error' && (
+                            <button
+                              type="button"
+                              onClick={() => startUpload(p, activeBookingId)}
+                              aria-label={`Retry upload of ${p.file.name}`}
+                              title={p.error || 'Retry upload'}
+                              className="absolute -left-1.5 -top-1.5 grid size-6 cursor-pointer place-items-center rounded-full bg-danger text-white shadow"
+                            >
+                              <RotateCw size={12} aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removePending(p.id)}
+                            aria-label={`Remove ${p.file.name}`}
+                            className="absolute -right-1.5 -top-1.5 grid size-6 cursor-pointer place-items-center rounded-full bg-ink text-bg shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {hasUploadError && (
+                    <p className="px-3 pt-1 text-xs text-danger sm:px-4" role="alert">
+                      {pending.find((p) => p.status === 'error')?.error || 'An upload failed'}. Retry or remove the file to send.
+                    </p>
+                  )}
+                  <form onSubmit={handleSendMessage} className={cx('flex items-end gap-2 p-3 sm:p-4', pending.length === 0 && 'border-t border-line')}>
+                    <input ref={fileInputRef} type="file" accept={ACCEPT} multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={handleFiles} />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={pending.length >= MAX_ATTACHMENTS}
+                      aria-label="Attach image or PDF"
+                      title="Attach image or PDF (max 8 MB)"
+                      className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-control text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Paperclip size={20} aria-hidden="true" />
+                    </button>
                     <textarea
                       ref={textareaRef}
                       rows={1}
@@ -624,11 +828,11 @@ const Chat = () => {
                       onChange={(e) => { setNewMessage(e.target.value); if (e.target.value.trim()) notifyTyping(); else stopTyping(); }}
                       onKeyDown={handleKeyDown}
                     />
-                    <Button type="submit" disabled={!newMessage.trim()} aria-label="Send message" className="size-11 shrink-0 !px-0">
+                    <Button type="submit" disabled={!canSend} aria-label="Send message" className="size-11 shrink-0 !px-0">
                       <Send size={18} aria-hidden="true" />
                     </Button>
                   </form>
-                  <p className="hidden px-4 pb-2 text-xs text-ink-3 sm:block">Enter to send, Shift+Enter for a new line</p>
+                  <p className="hidden px-4 pb-2 text-xs text-ink-3 sm:block">Enter to send, Shift+Enter for a new line. Images and PDFs up to 8 MB.</p>
                 </>
               )}
             </div>
@@ -652,6 +856,17 @@ const Chat = () => {
           </div>
         )}
       </section>
+
+      <Modal open={Boolean(lightbox)} onClose={() => setLightbox(null)} title={lightbox?.fileName || 'Image'} size="xl">
+        {lightbox && (
+          <div className="space-y-3">
+            <img src={lightbox.fileUrl} alt={lightbox.fileName || 'Image attachment'} className="mx-auto max-h-[70vh] w-auto max-w-full rounded-control object-contain" />
+            <p className="text-center text-sm">
+              <a href={lightbox.fileUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline">Open original in a new tab</a>
+            </p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

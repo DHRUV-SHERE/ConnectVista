@@ -4,13 +4,14 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { walletAPI } from '../../services/walletAPI';
+import { settingsAPI } from '../../services/settingsAPI';
 import { useSocket } from '../../contexts/SocketContext';
 import { useModal } from '../../contexts/ModalContext';
 import PaymentGateway from '../../components/PaymentGateway';
 import InvoiceDetailModal from '../../components/Billing/InvoiceDetailModal';
 import { fmtDateTime, inr2 } from '../../components/Billing/billing';
 import { Button, Card, Input, Modal, Skeleton, EmptyState, PageHeader, StatCard, Tabs, Select, Badge } from '../../components/ui';
-import { inr, downloadCSV, fmtDate } from '../../components/ServiceProvider/providerUtils';
+import { inr, downloadCSV, fmtDate, validateBank } from '../../components/ServiceProvider/providerUtils';
 
 const EarningsAnalytics = lazy(() => import('../../components/ServiceProvider/EarningsAnalytics'));
 
@@ -82,6 +83,8 @@ const ServiceProviderWallet = () => {
   const [bank, setBank] = useState({ accountHolder: '', bankName: '', accountNumber: '', ifscCode: '' });
   const [savingBank, setSavingBank] = useState(false);
   const [payouts, setPayouts] = useState([]);
+  const [minPayout, setMinPayout] = useState(500);
+  const [bankErrors, setBankErrors] = useState({});
   const [viewTx, setViewTx] = useState(null);
   const [viewInvoice, setViewInvoice] = useState(null);
   const closeTx = useCallback(() => setViewTx(null), []);
@@ -113,6 +116,12 @@ const ServiceProviderWallet = () => {
 
   useEffect(() => { fetchWallet(); }, [fetchWallet]);
 
+  useEffect(() => {
+    settingsAPI.getSettings()
+      .then((r) => { const m = Number(r?.data?.global?.minPayoutAmount); if (m > 0) setMinPayout(m); })
+      .catch(() => {});
+  }, []);
+
   const handleTopUpInitiate = (e) => {
     e.preventDefault();
     if (!topUpAmount || topUpAmount <= 0) return;
@@ -130,11 +139,16 @@ const ServiceProviderWallet = () => {
   };
 
   const handlePayout = async () => {
-    if (wallet.pendingEarnings <= 0) {
-      toast.error('No earnings available for payout');
+    if (!hasBank) {
+      toast.error('Add your bank details before requesting a payout.');
+      openBank();
       return;
     }
-    const confirmed = await confirm('Request Payout', `Are you sure you want to request a payout for ₹${wallet.pendingEarnings}?`);
+    if (wallet.pendingEarnings < minPayout) {
+      toast.error(`The minimum payout is ${inr(minPayout)}.`);
+      return;
+    }
+    const confirmed = await confirm('Request payout', `Request a payout of ${inr2(wallet.pendingEarnings)} to ${wallet.bankDetails.bankName}, account ending ${String(wallet.bankDetails.accountNumber).slice(-4)}?`);
     if (!confirmed) return;
     try {
       setProcessing(true);
@@ -152,11 +166,15 @@ const ServiceProviderWallet = () => {
 
   const openBank = () => {
     setBank({ accountHolder: '', bankName: '', accountNumber: '', ifscCode: '', ...(wallet.bankDetails || {}) });
+    setBankErrors({});
     setShowBank(true);
   };
 
   const saveBank = async (e) => {
     e.preventDefault();
+    const errs = validateBank(bank);
+    setBankErrors(errs);
+    if (Object.keys(errs).length) return;
     try {
       setSavingBank(true);
       const res = await walletAPI.updateBankDetails({ ...bank, ifscCode: bank.ifscCode.toUpperCase() });
@@ -172,6 +190,9 @@ const ServiceProviderWallet = () => {
     }
   };
 
+  const hasBank = !!wallet.bankDetails?.accountNumber;
+  const hasPendingPayout = payouts.some((p) => p.status === 'pending' || p.status === 'processing');
+
   const transactions = useMemo(
     () => (txFilter === 'all' ? wallet.transactions : wallet.transactions.filter((t) => (txFilter === 'credit' ? CREDIT_TYPES.includes(t.type) : !CREDIT_TYPES.includes(t.type)))),
     [wallet.transactions, txFilter]
@@ -183,13 +204,12 @@ const ServiceProviderWallet = () => {
     downloadCSV('wallet_transactions.csv', rows);
   };
 
-  const hasBank = !!wallet.bankDetails?.accountNumber;
   const low = wallet.walletBalance < 100;
 
   if (error && !loading) {
     return (
       <>
-        <PageHeader title="Wallet and earnings" />
+        <PageHeader title="Wallet & earnings" />
         <EmptyState icon={AlertTriangle} title="Wallet could not be loaded" description="Check your connection and try again." action={<Button onClick={fetchWallet}>Retry</Button>} />
       </>
     );
@@ -198,7 +218,7 @@ const ServiceProviderWallet = () => {
   return (
     <div>
       <PageHeader
-        title="Wallet and earnings"
+        title="Wallet & earnings"
         description="Your prepaid balance, online earnings and payouts."
         actions={<Button iconLeft={<Plus size={18} />} onClick={() => setShowTopUp(true)}>Top up wallet</Button>}
       />
@@ -231,8 +251,13 @@ const ServiceProviderWallet = () => {
               ) : (
                 <p className="text-sm text-ink-3">Add your bank account to receive payouts.</p>
               )}
+              {!loading && (
+                <p className="text-xs text-ink-3">
+                  {hasPendingPayout ? 'A payout is being processed. New earnings can be requested after it is settled.' : wallet.pendingEarnings > 0 && wallet.pendingEarnings < minPayout ? `Minimum payout is ${inr(minPayout)}. ${inr(minPayout - wallet.pendingEarnings)} more to go.` : `Minimum payout is ${inr(minPayout)}.`}
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={handlePayout} loading={processing} disabled={loading || wallet.pendingEarnings <= 0}>Request payout</Button>
+                <Button size="sm" onClick={handlePayout} loading={processing} disabled={loading || wallet.pendingEarnings <= 0 || (hasBank && wallet.pendingEarnings < minPayout)}>Request payout</Button>
                 <Button size="sm" variant="secondary" iconLeft={<Pencil size={14} />} onClick={openBank} disabled={loading}>{hasBank ? 'Edit bank' : 'Add bank'}</Button>
               </div>
             </Card>
@@ -267,7 +292,7 @@ const ServiceProviderWallet = () => {
           <Card padding="none" className="overflow-hidden">
             <h2 className="flex items-center gap-2 p-4 text-h3 font-semibold text-ink sm:p-5"><Landmark size={20} className="text-brand" aria-hidden="true" /> Payout requests</h2>
             {loading ? null : payouts.length === 0 ? (
-              <p className="px-5 pb-5 text-sm text-ink-3">No payout requests yet. Request one once your pending earnings reach the minimum.</p>
+              <p className="px-5 pb-5 text-sm text-ink-3">No payout requests yet. Request one once your pending earnings reach the minimum payout.</p>
             ) : (
               <ul>
                 {payouts.map((p) => {
@@ -353,7 +378,9 @@ const ServiceProviderWallet = () => {
               required
               autoComplete="off"
               value={bank[key]}
-              onChange={(e) => setBank((b) => ({ ...b, [key]: e.target.value }))}
+              error={bankErrors[key]}
+              inputMode={key === 'accountNumber' ? 'numeric' : undefined}
+              onChange={(e) => { setBank((b) => ({ ...b, [key]: e.target.value })); setBankErrors((er) => ({ ...er, [key]: undefined })); }}
               {...(key === 'ifscCode' ? { maxLength: 11, className: 'uppercase' } : {})}
             />
           ))}

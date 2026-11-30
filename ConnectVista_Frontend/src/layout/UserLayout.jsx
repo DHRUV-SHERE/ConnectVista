@@ -15,7 +15,7 @@ const Layout = () => {
           <Outlet />
         </PageTransitionLoader>
       </main>
-      <div className="pb-16 md:pb-0">
+      <div className="pb-16 lg:pb-0">
         <Footer />
       </div>
     </div>

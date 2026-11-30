@@ -3,6 +3,7 @@ import api from './api';
 /** Account self-service, sessions, saved addresses, time off and reports. */
 export const accountAPI = {
   updateProfile: async (data) => (await api.put('/settings/profile', data)).data,
+  verifyEmail: async (token) => (await api.post('/auth/verify-email', { token })).data,
   changeEmail: async (email, password) => (await api.put('/settings/email', { email, password })).data,
   downloadData: async () => (await api.get('/settings/download-data')).data,
   deleteAccount: async (password) => (await api.delete('/settings/account', { data: { password } })).data,

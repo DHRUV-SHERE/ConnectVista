@@ -286,7 +286,7 @@ const ProviderCta = () => (
       </svg>
       <div className="relative max-w-2xl text-on-brand">
         <h2 className="font-display text-h1 font-bold">Skilled at what you do? Get found by people nearby.</h2>
-        <p className="mt-4 text-lg text-white/85">
+        <p className="mt-4 text-lg text-white/95">
           List your services, set your working radius, manage bookings and invoices, and grow on reviews you have earned.
         </p>
         <ul className="mt-6 grid gap-2 text-white/90 sm:grid-cols-2">

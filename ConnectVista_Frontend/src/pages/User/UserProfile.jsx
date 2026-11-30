@@ -1,3 +1,4 @@
+import SEO from "../../components/SEO";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, CalendarCheck, CircleCheck, Heart, LogOut, Mail, MapPin, Phone, ShieldCheck } from "lucide-react";
@@ -6,7 +7,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { serviceAPI } from "../../services/serviceAPI";
 import { seekerAccountAPI } from "../../services/seekerAccountAPI";
 import { clearSession } from "../../services/api";
-import { Badge, Button, Card, EmptyState, Input, Skeleton, StatCard, Tabs, cx } from "../../components/ui";
+import { Badge, Button, Card, EmptyState, Input, Modal, Skeleton, StatCard, Tabs, cx } from "../../components/ui";
 import ThemeToggle from "../../components/Common/ThemeToggle";
 import ProviderProfileModal from "../../components/User/ProviderProfileModal";
 import BookingModal from "./UserBookingModel";
@@ -214,8 +215,10 @@ function LogoutAllDevices() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [confirming, setConfirming] = useState(false);
+
   const run = async () => {
-    if (!window.confirm("Sign out of every device, including this one? You will need to log in again.")) return;
+    setConfirming(false);
     setBusy(true);
     setError("");
     try {
@@ -233,7 +236,15 @@ function LogoutAllDevices() {
     <div>
       <p className="text-sm text-ink-2">Ends every active session on phones, tablets and browsers, including this one. Use it if you lost a device or suspect someone else has access.</p>
       {error && <p role="alert" className="mt-3 flex items-start gap-2 rounded-control bg-danger-soft px-3 py-2.5 text-sm text-danger"><AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{error}</p>}
-      <Button className="mt-4" variant="danger" loading={busy} onClick={run} iconLeft={<ShieldCheck size={16} aria-hidden="true" />}>Log out of all devices</Button>
+      <Button className="mt-4" variant="danger" loading={busy} onClick={() => setConfirming(true)} iconLeft={<ShieldCheck size={16} aria-hidden="true" />}>Log out of all devices</Button>
+      <Modal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        size="sm"
+        title="Log out of all devices?"
+        description="This ends every active session, including this one. You will need to log in again."
+        footer={<><Button variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" onClick={run}>Log out everywhere</Button></>}
+      />
     </div>
   );
 }
@@ -319,6 +330,7 @@ const UserProfile = () => {
 
   return (
     <div className="container-page max-w-4xl py-6 sm:py-10">
+      <SEO title="My profile" noindex />
       <header className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-4">
           <span className="grid size-16 shrink-0 place-items-center rounded-panel bg-brand-solid font-display text-2xl font-semibold text-on-brand" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
@@ -335,9 +347,9 @@ const UserProfile = () => {
       {tab === "overview" && (
         <div className="space-y-6">
           <div className="grid grid-cols-3 gap-3">
-            <StatCard label="Bookings" value={stats.total} icon={CalendarCheck} loading={bookings.status === "loading"} />
-            <StatCard label="Active" value={stats.active} loading={bookings.status === "loading"} />
-            <StatCard label="Completed" value={stats.done} icon={CircleCheck} loading={bookings.status === "loading"} />
+            <StatCard label="Bookings" value={bookings.status === "error" ? "-" : stats.total} icon={CalendarCheck} loading={bookings.status === "loading"} />
+            <StatCard label="Active" value={bookings.status === "error" ? "-" : stats.active} loading={bookings.status === "loading"} />
+            <StatCard label="Completed" value={bookings.status === "error" ? "-" : stats.done} icon={CircleCheck} loading={bookings.status === "loading"} />
           </div>
           <Section title="Contact details">
             <dl className="grid gap-4 sm:grid-cols-2">

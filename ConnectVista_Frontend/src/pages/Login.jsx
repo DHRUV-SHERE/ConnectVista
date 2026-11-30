@@ -1,10 +1,27 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Eye, EyeOff, Mail, Lock, LogIn, ArrowRight, AlertCircle } from "lucide-react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import AuthShell from "../components/Common/AuthShell";
 import { Button, Input } from "../components/ui";
+
+const AREA = { seeker: "/user/", provider: "/service-provider/", admin: "/admin/" };
+
+/** Default landing page for a role (unverified providers go to document verification). */
+const homeFor = (role, profile) => {
+  if (role === "seeker") return "/user/home";
+  if (role === "provider") return profile?.isVerified ? "/service-provider/dashboard" : "/service-provider/verify";
+  if (role === "admin") return "/admin/dashboard";
+  return "/";
+};
+
+/** Where the user was heading before being sent to login, if it belongs to their role area. */
+const returnTarget = (from, role) => {
+  const path = from?.pathname;
+  if (!path || !AREA[role] || !path.startsWith(AREA[role]) || path.endsWith("/signup")) return null;
+  return `${path}${from.search || ""}`;
+};
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
@@ -16,7 +33,15 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [loginError, setLoginError] = useState("");
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const location = useLocation();
+  const { login, user, profile, loading } = useAuth();
+
+  // Already signed in (e.g. pressed Back to /login): go straight to the right place
+  useEffect(() => {
+    if (!loading && user && !isLoading) {
+      navigate(returnTarget(location.state?.from, user.role) || homeFor(user.role, profile), { replace: true });
+    }
+  }, [loading, user, profile, isLoading, navigate, location.state]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -27,33 +52,14 @@ export default function LoginPage() {
       const response = await login(formData.email, formData.password);
 
       if (response.success) {
-        // Store remember me preference
-        if (formData.rememberMe) {
-          localStorage.setItem("rememberMe", "true");
-        } else {
-          localStorage.removeItem("rememberMe");
-        }
+        // Remember me: unchecked = the session ends when the browser tab/window is closed (see AuthContext)
+        try {
+          localStorage.setItem("rememberMe", formData.rememberMe ? "true" : "false");
+          sessionStorage.setItem("cvSession", "1");
+        } catch { /* storage unavailable */ }
 
-        // Redirect based on role
-        const role = response.data.role;
-        switch (role) {
-          case "seeker":
-            navigate("/user/home");
-            break;
-          case "provider":
-            // Check if provider is verified
-            if (response.data.profile?.isVerified) {
-              navigate("/service-provider/dashboard");
-            } else {
-              navigate("/service-provider/verify");
-            }
-            break;
-          case "admin":
-            navigate("/admin/dashboard");
-            break;
-          default:
-            navigate("/");
-        }
+        const role = response.data.user?.role || response.data.role;
+        navigate(returnTarget(location.state?.from, role) || homeFor(role, response.data.profile), { replace: true });
       }
     } catch (error) {
       setLoginError(error.message || "Login failed. Please check your credentials.");

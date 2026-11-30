@@ -4,7 +4,7 @@ import {
   Calendar, MapPin, Phone, Mail, CheckCircle2, XCircle, MessageCircle, StickyNote, Play, RefreshCw, Info,
 } from 'lucide-react';
 import { Button, Badge, cx } from '../ui';
-import { STATUS, formatDate, formatTime } from './BookingsUtils';
+import { STATUS, formatDate, formatTime, contactOf } from './BookingsUtils';
 
 /* ---------- shared helpers ---------- */
 
@@ -53,8 +53,8 @@ function StatusBadges({ booking }) {
 }
 
 function ContactIcons({ seeker }) {
-  const phone = seeker?.user?.phone;
-  const email = seeker?.user?.email;
+  const phone = contactOf(seeker).phone;
+  const email = contactOf(seeker).email;
   if (!phone && !email) return null;
   return (
     <>
@@ -107,7 +107,15 @@ function Actions({ booking, busy, onAccept, onReject, onComplete, onCancel, onSt
       </div>
     );
   }
-  return <div className={wrap}>{details}<ContactIcons seeker={booking.seekerId} /></div>;
+  return (
+    <div className={wrap}>
+      {booking.status === 'completed' && (
+        <Button as={Link} to={`/service-provider/chat/${id}`} size="sm" variant="soft" aria-label="Chat with customer" iconLeft={<MessageCircle size={16} aria-hidden="true" />}>Chat</Button>
+      )}
+      {details}
+      <ContactIcons seeker={booking.seekerId} />
+    </div>
+  );
 }
 
 /* ---------- mobile / calendar card ---------- */
@@ -131,10 +139,10 @@ export const BookingCard = memo(function BookingCard({ booking, busy, onAccept, 
 
       <div className="mt-3"><StatusBadges booking={booking} /></div>
 
-      {(addr || booking.additionalNote || booking.cancellationReason || seeker?.user?.phone) && (
+      {(addr || booking.additionalNote || booking.cancellationReason || contactOf(seeker).phone) && (
         <dl className="mt-3 space-y-1.5 text-sm text-ink-2">
-          {seeker?.user?.phone && (
-            <div className="flex items-center gap-2"><Phone size={14} aria-hidden="true" className="shrink-0" /><dd><a className="hover:underline" href={`tel:${seeker.user.phone}`}>{seeker.user.phone}</a></dd></div>
+          {contactOf(seeker).phone && (
+            <div className="flex items-center gap-2"><Phone size={14} aria-hidden="true" className="shrink-0" /><dd><a className="hover:underline" href={`tel:${contactOf(seeker).phone}`}>{contactOf(seeker).phone}</a></dd></div>
           )}
           {addr && <div className="flex items-start gap-2"><MapPin size={14} aria-hidden="true" className="mt-1 shrink-0" /><dd className="break-words">{addr}</dd></div>}
           {booking.additionalNote && <div className="flex items-start gap-2"><StickyNote size={14} aria-hidden="true" className="mt-1 shrink-0" /><dd className="break-words">{booking.additionalNote}</dd></div>}
@@ -161,7 +169,7 @@ export const BookingRow = memo(function BookingRow({ booking, busy, onAccept, on
           <Avatar seeker={seeker} />
           <div className="min-w-0">
             <p className="font-semibold text-ink break-words">{seeker?.name || 'Customer'}</p>
-            {seeker?.user?.email && <p className="text-sm text-ink-2 break-all">{seeker.user.email}</p>}
+            {contactOf(seeker).email && <p className="text-sm text-ink-2 break-all">{contactOf(seeker).email}</p>}
             {addr && <p className="mt-1 flex items-start gap-1.5 text-sm text-ink-3"><MapPin size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="break-words">{addr}</span></p>}
             {booking.additionalNote && <p className="mt-1 text-sm text-ink-3 break-words line-clamp-2" title={booking.additionalNote}>Note: {booking.additionalNote}</p>}
             {booking.cancellationReason && <p className="mt-1 text-sm text-danger break-words">Reason: {booking.cancellationReason}</p>}

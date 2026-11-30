@@ -20,3 +20,6 @@ export const formatTime = (t) => {
 
 const pad = (n) => String(n).padStart(2, '0');
 export const dateKey = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+
+/** Seeker contact lives on the populated User (seekerId.userId). */
+export const contactOf = (seeker) => (seeker?.userId && typeof seeker.userId === 'object' ? seeker.userId : seeker?.user) || {};

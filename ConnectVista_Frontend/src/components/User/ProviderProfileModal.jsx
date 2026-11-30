@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Calendar, Clock, Heart, ImageOff, MapPin, MessageSquare, ShieldCheck, Star } from "lucide-react";
+import { Calendar, Clock, Flag, Heart, ImageOff, MapPin, MessageSquare, ShieldCheck, Star } from "lucide-react";
 import { serviceAPI } from "../../services/serviceAPI";
 import { Badge, Button, EmptyState, Modal, Skeleton, Tabs } from "../ui";
+import ReportModal from "../Common/ReportModal";
 import Stars from "./Stars";
 import { inr } from "./bookingStatus";
 
@@ -26,6 +27,7 @@ export default function ProviderProfileModal({ provider, onClose, onBook, isFavo
   const [data, setData] = useState(null);
   const [status, setStatus] = useState("loading"); // loading | ready | error
   const [tab, setTab] = useState("about");
+  const [reportTarget, setReportTarget] = useState(null);
 
   const load = useCallback(async () => {
     setStatus("loading");
@@ -58,8 +60,9 @@ export default function ProviderProfileModal({ provider, onClose, onBook, isFavo
   const id = profile._id || profile.id;
 
   return (
+    <>
     <Modal
-      open
+      open={!reportTarget}
       onClose={onClose}
       size="xl"
       title={
@@ -71,6 +74,7 @@ export default function ProviderProfileModal({ provider, onClose, onBook, isFavo
       description={undefined}
       footer={
         <>
+          <Button variant="ghost" className="mr-auto" onClick={() => setReportTarget({ type: "provider", id })} iconLeft={<Flag size={16} aria-hidden="true" />}>Report</Button>
           <Button
             variant="secondary"
             onClick={() => onToggleFavorite?.(id)}
@@ -217,5 +221,7 @@ export default function ProviderProfileModal({ provider, onClose, onBook, isFavo
           ))}
       </div>
     </Modal>
+    <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
+    </>
   );
 }

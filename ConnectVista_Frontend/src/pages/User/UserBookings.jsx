@@ -1,5 +1,6 @@
+import SEO from "../../components/SEO";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, CalendarClock, CalendarX, Check, Flag, ChevronLeft, ChevronRight, Clock, MapPin, MessageSquare, Receipt, RefreshCw, Search, ShieldCheck, Star, X, XCircle } from "lucide-react";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
@@ -58,7 +59,7 @@ function Timeline({ booking }) {
           return (
             <li key={s.label} className="relative flex flex-col items-center text-center" aria-current={i === current ? "step" : undefined}>
               {i > 0 && <span aria-hidden="true" className={cx("absolute right-1/2 top-3 h-0.5 w-full -translate-y-1/2", done ? (s.bad ? "bg-danger" : "bg-brand-solid") : "bg-line")} />}
-              <span className={cx("relative z-10 grid size-6 place-items-center rounded-full border-2 bg-surface", done ? (s.bad ? "border-danger text-danger" : "border-brand-solid bg-brand-solid text-on-brand") : "border-line-strong text-transparent")}>
+              <span className={cx("relative z-10 grid size-6 place-items-center rounded-full border-2", done ? (s.bad ? "border-danger bg-surface text-danger" : "border-brand-solid bg-brand-solid text-on-brand") : "border-line-strong bg-surface text-transparent")}>
                 {s.bad ? <X size={12} aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}
               </span>
               <span className={cx("mt-1.5 text-xs font-medium", done ? "text-ink" : "text-ink-3")}>{s.label}</span>
@@ -212,6 +213,7 @@ const UserBookings = () => {
   const requested = useRef(new Set());
   const { subscribe } = useSocket();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const fetchBookings = useCallback(async () => {
     setState((s) => ({ ...s, status: "loading" }));
@@ -236,12 +238,15 @@ const UserBookings = () => {
     });
   }, [state.items]);
 
-  // Prompt for a review of a completed, unreviewed booking (once per booking per visit).
+  // Open the review dialog only when the user asked for it (?review=<bookingId>); otherwise a banner offers it.
   useEffect(() => {
-    if (state.status !== "ready" || reviewTarget) return;
-    const pending = state.items.find((b) => b.status === "completed" && !b.isReviewed && !dismissedReview.current.has(b._id) && (!b.reviewReminderDate || new Date(b.reviewReminderDate) < new Date()));
-    if (pending) setReviewTarget(pending);
-  }, [state, reviewTarget]);
+    const wanted = searchParams.get("review");
+    if (!wanted || state.status !== "ready" || reviewTarget) return;
+    const target = state.items.find((b) => b._id === wanted && b.status === "completed" && !b.isReviewed);
+    if (target && !dismissedReview.current.has(target._id)) setReviewTarget(target);
+  }, [state, reviewTarget, searchParams]);
+
+  const awaitingReview = state.items.filter((b) => b.status === "completed" && !b.isReviewed);
 
   useEffect(() => {
     const offs = [
@@ -314,11 +319,19 @@ const UserBookings = () => {
 
   return (
     <div className="container-page max-w-4xl py-6 sm:py-10">
+      <SEO title="My bookings" noindex />
       <PageHeader
         title="My bookings"
         description="Track requests, message providers and leave feedback."
         actions={<Button variant="secondary" onClick={fetchBookings} disabled={state.status === "loading"} iconLeft={<RefreshCw size={16} className={state.status === "loading" ? "animate-spin" : ""} aria-hidden="true" />}>Refresh</Button>}
       />
+
+      {state.status === "ready" && awaitingReview.length > 0 && (
+        <div role="status" className="mb-5 flex flex-col gap-3 rounded-card border border-line bg-brand-soft px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-center gap-2 text-sm font-medium text-brand-ink"><Star size={16} aria-hidden="true" />{awaitingReview.length === 1 ? "1 completed booking is waiting for your review." : `${awaitingReview.length} completed bookings are waiting for your review.`}</p>
+          <Button size="sm" onClick={() => setReviewTarget(awaitingReview[0])}>Leave a review</Button>
+        </div>
+      )}
 
       <div className="mb-6 space-y-4">
         <Input aria-label="Search bookings" type="search" placeholder="Search by provider name or booking ID" value={search} onChange={(e) => setSearch(e.target.value)} iconLeft={<Search size={17} aria-hidden="true" />} />

@@ -1,3 +1,4 @@
+import SEO from "../../components/SEO";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, Bell, BellOff, Calendar, CheckCheck, ChevronLeft, ChevronRight, CircleDollarSign, Megaphone, MessageSquare, ShieldCheck, Star, Trash2 } from "lucide-react";
@@ -102,6 +103,7 @@ const UserNotifications = () => {
 
   return (
     <div className="container-page max-w-3xl py-6 sm:py-10">
+      <SEO title="Notifications" noindex />
       <PageHeader
         title="Notifications"
         description={unreadCount > 0 ? `${unreadCount} unread` : "You are all caught up."}

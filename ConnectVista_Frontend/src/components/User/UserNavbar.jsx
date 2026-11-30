@@ -225,7 +225,7 @@ const Navbar = () => {
         <div className="container-page flex h-[var(--nav-h)] items-center justify-between gap-4">
           <UserBrand />
 
-          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
             {[...primaryLinks, ...secondaryLinks].map((l) => (
               <NavLink key={l.to} to={l.to} className={desktopLink}>{l.label}</NavLink>
             ))}
@@ -237,7 +237,7 @@ const Navbar = () => {
             <Link
               to="/user/profile"
               aria-label="Profile"
-              className="ml-1 hidden h-10 items-center gap-2 rounded-control bg-brand-solid px-4 text-sm font-semibold text-on-brand shadow-sm transition-colors hover:bg-brand-strong md:inline-flex"
+              className="ml-1 hidden h-10 items-center gap-2 rounded-control bg-brand-solid px-4 text-sm font-semibold text-on-brand shadow-sm transition-colors hover:bg-brand-strong lg:inline-flex"
             >
               <User size={16} aria-hidden="true" />Profile
             </Link>
@@ -245,7 +245,7 @@ const Navbar = () => {
               type="button"
               onClick={handleLogout}
               aria-label="Log out"
-              className="hidden size-10 place-items-center rounded-control text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger md:grid cursor-pointer"
+              className="hidden size-10 place-items-center rounded-control text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger lg:grid cursor-pointer"
             >
               <LogOut size={18} aria-hidden="true" />
             </button>
@@ -254,7 +254,7 @@ const Navbar = () => {
               onClick={() => setDrawer(true)}
               aria-label="Open menu"
               aria-expanded={drawer}
-              className="grid size-10 place-items-center rounded-control text-ink-2 hover:bg-surface-2 md:hidden cursor-pointer"
+              className="grid size-10 place-items-center rounded-control text-ink-2 hover:bg-surface-2 lg:hidden cursor-pointer"
             >
               <Menu size={20} aria-hidden="true" />
             </button>
@@ -263,7 +263,7 @@ const Navbar = () => {
       </header>
 
       {drawer && (
-        <div className="fixed inset-0 z-[80] md:hidden">
+        <div className="fixed inset-0 z-[80] lg:hidden">
           <div className="absolute inset-0 animate-fade bg-ink/50" onClick={() => setDrawer(false)} aria-hidden="true" />
           <div role="dialog" aria-modal="true" aria-label="Menu" className="absolute inset-y-0 right-0 flex w-[min(20rem,88vw)] animate-pop flex-col bg-surface shadow-pop">
             <div className="flex h-[var(--nav-h)] items-center justify-between border-b border-line px-4">
@@ -293,7 +293,7 @@ const Navbar = () => {
       )}
 
       {/* Mobile bottom navigation */}
-      <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
+      <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden">
         <ul className="grid grid-cols-5">
           {bottomLinks.map((l) => (
             <li key={l.to}>

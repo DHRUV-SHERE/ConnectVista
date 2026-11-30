@@ -490,7 +490,7 @@ const ServiceProviderBookings = () => {
         </div>
       </Card>
 
-      <BookingDetailModal booking={detailBooking} onClose={closeDetail} />
+      <BookingDetailModal booking={detailBooking} onClose={closeDetail} onComplete={openComplete} />
       <RescheduleModal
         booking={rescheduleBooking}
         busy={Boolean(actionLoading)}

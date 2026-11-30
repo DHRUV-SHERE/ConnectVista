@@ -269,8 +269,8 @@ const ServiceProviderProfile = () => {
   return (
     <div>
       <PageHeader
-        title="Business Profile"
-        description="Manage your business information and services"
+        title="Business profile"
+        description="Manage how your business appears to customers."
         actions={saveButton}
       />
 

@@ -87,7 +87,7 @@ export default function SEO({
   useEffect(() => {
     const fullTitle = title.includes(SITE) ? title : `${title} | ${SITE}`;
     const canonical = url || origin() + window.location.pathname;
-    const img = abs(image || logo);
+    const img = abs(image || '/og-image.png');
 
     document.title = fullTitle;
     upsertMeta('name', 'description', description);

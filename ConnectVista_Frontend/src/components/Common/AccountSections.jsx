@@ -70,6 +70,7 @@ export function ChangeEmailForm({ currentEmail, onChanged }) {
   const [form, setForm] = useState({ email: "", password: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState("");
 
   const submit = async (e) => {
     e.preventDefault();
@@ -79,9 +80,15 @@ export function ChangeEmailForm({ currentEmail, onChanged }) {
     setSaving(true);
     try {
       const res = await accountAPI.changeEmail(form.email.trim(), form.password);
-      toast.success("E-mail updated");
       setForm({ email: "", password: "" });
-      onChanged?.(res.data?.email);
+      if (res.data?.pendingEmail) {
+        // A confirmation link was sent: the login e-mail only changes once it is opened.
+        setPending(res.data.pendingEmail);
+        toast.success("Check your inbox to confirm the new e-mail");
+      } else {
+        toast.success("E-mail updated");
+        onChanged?.(res.data?.email);
+      }
     } catch (err) {
       setError(errMsg(err, "Could not change e-mail"));
     } finally {
@@ -92,6 +99,11 @@ export function ChangeEmailForm({ currentEmail, onChanged }) {
   return (
     <form onSubmit={submit} noValidate className="grid max-w-md gap-4">
       <p className="text-sm text-ink-2">Your login e-mail is <strong className="text-ink">{currentEmail || "not set"}</strong>.</p>
+      {pending && (
+        <p role="status" className="rounded-control border border-line bg-brand-soft px-3 py-2 text-sm text-ink">
+          We sent a confirmation link to <strong>{pending}</strong>. Your login e-mail changes once you open it (valid for 24 hours).
+        </p>
+      )}
       <Input label="New e-mail" type="email" autoComplete="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
       <Input label="Current password" type="password" autoComplete="current-password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} error={error || undefined} />
       <div><Button type="submit" variant="secondary" loading={saving}>Update e-mail</Button></div>

@@ -66,19 +66,19 @@ export default function AboutPage() {
       <section className="border-y border-line bg-surface py-16 sm:py-24" aria-labelledby="values-h">
         <div className="container-page">
           <h2 id="values-h" className="font-display text-h2 font-bold text-ink">What we stand by</h2>
-          <dl className="mt-10 grid gap-x-12 gap-y-10 sm:grid-cols-2">
+          <ul className="mt-10 grid gap-x-12 gap-y-10 sm:grid-cols-2">
             {values.map(({ title, icon: Icon, description }) => (
-              <div key={title} className="flex gap-4">
+              <li key={title} className="flex gap-4">
                 <span className="grid size-11 shrink-0 place-items-center rounded-control bg-brand-soft text-brand">
                   <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
                 </span>
                 <div>
-                  <dt className="font-display text-lg font-semibold text-ink">{title}</dt>
-                  <dd className="mt-1 text-ink-2">{description}</dd>
+                  <h3 className="font-display text-lg font-semibold text-ink">{title}</h3>
+                  <p className="mt-1 text-ink-2">{description}</p>
                 </div>
-              </div>
+              </li>
             ))}
-          </dl>
+          </ul>
         </div>
       </section>
 

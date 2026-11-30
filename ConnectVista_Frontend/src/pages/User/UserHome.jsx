@@ -1,22 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, CalendarCheck, Clock, Heart, History, MapPin, Search, Star } from "lucide-react";
+import { ArrowRight, Bell, CalendarCheck, Clock, FileText, Heart, History, MapPin, Search, Star, Wallet } from "lucide-react";
+import SEO from "../../components/SEO";
 import { useAuth } from "../../contexts/AuthContext";
+import { useSocket } from "../../contexts/SocketContext";
 import { serviceAPI } from "../../services/serviceAPI";
-import { Badge, Button, Card, EmptyState, Input, Skeleton } from "../../components/ui";
+import { invoiceAPI } from "../../services/invoiceAPI";
+import { Badge, Button, Card, EmptyState, Input, Skeleton, StatCard } from "../../components/ui";
 import { iconForCategory } from "../../components/User/categoryIcon";
 import { getRecentlyViewed, clearRecentlyViewed } from "../../components/User/recentlyViewed";
 import { ACTIVE_STATUSES, formatDate, formatTime, inr, statusInfo } from "../../components/User/bookingStatus";
 
 const QUICK = ["Plumbing", "Electrical", "Cleaning", "Painting", "Appliance repair"];
+const shortDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+const SectionHead = ({ id, title, to, linkLabel = "View all" }) => (
+  <div className="mb-3 flex items-center justify-between gap-4">
+    <h2 id={id} className="font-display text-h3 font-semibold text-ink">{title}</h2>
+    {to && (
+      <Link to={to} className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-brand hover:underline">
+        {linkLabel} <ArrowRight size={14} aria-hidden="true" />
+      </Link>
+    )}
+  </div>
+);
 
 const Home = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const { unreadCount, subscribe } = useSocket();
   const [query, setQuery] = useState("");
 
   const [categories, setCategories] = useState({ status: "loading", items: [] });
-  const [next, setNext] = useState({ status: "loading", booking: null });
+  const [bookings, setBookings] = useState({ status: "loading", upcoming: [] });
+  const [invoices, setInvoices] = useState({ status: "loading", items: [] });
+  const [activity, setActivity] = useState({ status: "loading", items: [] });
   const [favorites, setFavorites] = useState([]);
   const [recent, setRecent] = useState(() => getRecentlyViewed());
 
@@ -30,23 +48,55 @@ const Home = () => {
     }
   }, []);
 
+  const loadBookings = useCallback(() => {
+    serviceAPI
+      .getSeekerBookings({ limit: 20 })
+      .then((res) => {
+        const upcoming = (res.data?.bookings || [])
+          .filter((b) => ACTIVE_STATUSES.includes(b.status))
+          .sort((a, b) => new Date(a.bookingDate) - new Date(b.bookingDate));
+        setBookings({ status: "ready", upcoming });
+      })
+      .catch(() => setBookings({ status: "error", upcoming: [] }));
+  }, []);
+
+  const loadActivity = useCallback(() => {
+    serviceAPI
+      .getNotifications({ limit: 5 })
+      .then((res) => setActivity({ status: "ready", items: res.data?.notifications || [] }))
+      .catch(() => setActivity({ status: "error", items: [] }));
+  }, []);
+
+  const loadInvoices = useCallback(() => {
+    invoiceAPI
+      .getSeekerInvoices()
+      .then((res) => setInvoices({ status: "ready", items: res.success && Array.isArray(res.data) ? res.data : [] }))
+      .catch(() => setInvoices({ status: "error", items: [] }));
+  }, []);
+
   useEffect(() => {
     loadCategories();
-    serviceAPI
-      .getSeekerBookings({ limit: 10 })
-      .then((res) => {
-        const list = res.data?.bookings || [];
-        const upcoming = list
-          .filter((b) => ACTIVE_STATUSES.includes(b.status))
-          .sort((a, b) => new Date(a.bookingDate) - new Date(b.bookingDate))[0];
-        setNext({ status: "ready", booking: upcoming || null });
-      })
-      .catch(() => setNext({ status: "error", booking: null }));
+    loadBookings();
+    loadActivity();
+    loadInvoices();
     serviceAPI
       .getFavoriteProviders()
       .then((res) => res.success && setFavorites((res.data || []).slice(0, 4)))
       .catch(() => {});
-  }, [loadCategories]);
+  }, [loadCategories, loadBookings, loadActivity, loadInvoices]);
+
+  // keep the dashboard live when the server pushes booking or notification events
+  useEffect(() => {
+    const refresh = () => { loadBookings(); loadActivity(); loadInvoices(); };
+    const offs = ["all", "socket:reconnected"].map((ev) => subscribe(ev, refresh));
+    return () => offs.forEach((off) => off());
+  }, [subscribe, loadBookings, loadActivity, loadInvoices]);
+
+  const due = useMemo(() => invoices.items.filter((i) => i.paymentMethod === "online" && i.paymentStatus === "pending"), [invoices.items]);
+  const dueAmount = due.reduce((sum, i) => sum + (i.amountDue ?? i.grandTotal ?? 0), 0);
+  const spent = useMemo(() => invoices.items.filter((i) => i.paymentStatus === "paid").reduce((sum, i) => sum + (i.grandTotal || 0), 0), [invoices.items]);
+  const statsLoading = bookings.status === "loading" || invoices.status === "loading";
+  const invoiceRows = useMemo(() => [...due, ...invoices.items.filter((i) => !due.includes(i))].slice(0, 4), [due, invoices.items]);
 
   const goSearch = (term) => {
     const q = (term ?? query).trim();
@@ -57,16 +107,21 @@ const Home = () => {
     navigate(`/user/explore?serviceName=${encodeURIComponent(q)}`);
   };
 
-  const firstName = useMemo(() => (user?.name || "").split(" ")[0], [user]);
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const firstName = useMemo(() => (user?.name || profile?.name || "").split(" ")[0], [user, profile]);
 
   return (
     <div className="container-page space-y-10 py-6 sm:space-y-12 sm:py-10">
-      {/* Search */}
+      <SEO title="Dashboard" noindex />
+
+      {/* Welcome + search */}
       <section aria-labelledby="home-title" className="rise">
-        <h1 id="home-title" className="text-h1 font-semibold text-ink">
-          {firstName ? `What do you need done, ${firstName}?` : "What do you need done?"}
+        <p className="text-sm font-medium text-ink-3">{greeting}</p>
+        <h1 id="home-title" className="mt-1 text-h1 font-semibold text-ink">
+          {firstName ? `Welcome back, ${firstName}` : "Welcome back"}
         </h1>
-        <p className="mt-2 max-w-xl text-ink-2">Search a service, compare verified providers nearby and book a slot.</p>
+        <p className="mt-2 max-w-xl text-ink-2">What do you need done today? Search a service, compare verified providers nearby and book a slot.</p>
 
         <form
           role="search"
@@ -87,7 +142,7 @@ const Home = () => {
           <Button type="submit" size="lg" iconLeft={<Search size={18} aria-hidden="true" />}>Search</Button>
         </form>
 
-        <div className="mt-4 flex flex-wrap gap-2" aria-label="Popular searches">
+        <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Popular searches">
           {QUICK.map((t) => (
             <button
               key={t}
@@ -101,45 +156,121 @@ const Home = () => {
         </div>
       </section>
 
-      {/* Next booking + recently viewed */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section aria-labelledby="next-title">
-          <h2 id="next-title" className="mb-3 font-display text-h3 font-semibold text-ink">Your next booking</h2>
-          {next.status === "loading" && <Skeleton className="h-36 w-full !rounded-card" />}
-          {next.status === "error" && (
-            <Card tone="muted" className="text-sm text-ink-2">Could not load your bookings. <Link to="/user/bookings" className="font-medium text-brand hover:underline">Open bookings</Link></Card>
+      {/* At a glance */}
+      <section aria-label="Summary">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard label="Upcoming bookings" value={bookings.status === "error" ? "-" : bookings.upcoming.length} icon={CalendarCheck} loading={statsLoading} />
+          <StatCard label={due.length ? `To pay (${due.length} invoice${due.length === 1 ? "" : "s"})` : "To pay"} value={invoices.status === "error" ? "-" : inr(dueAmount)} icon={FileText} loading={statsLoading} />
+          <StatCard label="Total spent" value={invoices.status === "error" ? "-" : inr(spent)} icon={Wallet} loading={statsLoading} />
+          <StatCard label="Unread alerts" value={unreadCount || 0} icon={Bell} loading={statsLoading} />
+        </div>
+      </section>
+
+      {/* Bookings + invoices */}
+      <div className="grid gap-8 lg:grid-cols-3">
+        <section aria-labelledby="next-title" className="min-w-0 lg:col-span-2">
+          <SectionHead id="next-title" title="Upcoming bookings" to="/user/bookings" linkLabel="All bookings" />
+          {bookings.status === "loading" && <div className="space-y-3" aria-busy="true">{[0, 1].map((i) => <Skeleton key={i} className="h-28 w-full !rounded-card" />)}</div>}
+          {bookings.status === "error" && (
+            <Card tone="muted" className="text-sm text-ink-2">Could not load your bookings. <button type="button" onClick={loadBookings} className="font-medium text-brand hover:underline cursor-pointer">Try again</button></Card>
           )}
-          {next.status === "ready" && !next.booking && (
+          {bookings.status === "ready" && bookings.upcoming.length === 0 && (
             <EmptyState
               icon={CalendarCheck}
               title="Nothing scheduled"
-              description="Book a provider and your upcoming visit will show up here."
+              description="Book a provider and your upcoming visits will show up here."
               action={<Button as={Link} to="/user/services" size="sm">Find a service</Button>}
               className="py-8"
             />
           )}
-          {next.booking && (
-            <Card as={Link} to="/user/bookings" interactive className="block">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate font-display text-lg font-semibold text-ink">
-                    {next.booking.providerId?.businessName || next.booking.providerId?.name || "Service provider"}
-                  </p>
-                  <p className="mt-0.5 text-sm text-ink-2">{next.booking.serviceId?.name || "Service booking"}</p>
-                </div>
-                <Badge tone={statusInfo(next.booking.status).tone} dot>{statusInfo(next.booking.status).label}</Badge>
-              </div>
-              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ink-2">
-                <span className="inline-flex items-center gap-1.5"><CalendarCheck size={15} aria-hidden="true" />{formatDate(next.booking.bookingDate)}</span>
-                <span className="inline-flex items-center gap-1.5"><Clock size={15} aria-hidden="true" />{formatTime(next.booking.bookingTime)}</span>
-                <span className="tnum ml-auto font-semibold text-ink">{inr(next.booking.totalPrice)}</span>
-              </div>
-            </Card>
+          {bookings.upcoming.length > 0 && (
+            <ul className="space-y-3">
+              {bookings.upcoming.slice(0, 3).map((b) => (
+                <li key={b._id}>
+                  <Card as={Link} to="/user/bookings" interactive className="block">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-display text-lg font-semibold text-ink">{b.providerId?.businessName || b.providerId?.name || "Service provider"}</p>
+                        <p className="mt-0.5 truncate text-sm text-ink-2">{b.serviceId?.name || "Service booking"}</p>
+                      </div>
+                      <Badge tone={statusInfo(b.status).tone} dot>{statusInfo(b.status).label}</Badge>
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ink-2">
+                      <span className="inline-flex items-center gap-1.5"><CalendarCheck size={15} aria-hidden="true" />{formatDate(b.bookingDate)}</span>
+                      <span className="inline-flex items-center gap-1.5"><Clock size={15} aria-hidden="true" />{formatTime(b.bookingTime)}</span>
+                      <span className="tnum ml-auto font-semibold text-ink">{inr(b.totalPrice)}</span>
+                    </div>
+                  </Card>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 
-        <section aria-labelledby="recent-title">
-          <div className="mb-3 flex items-center justify-between">
+        <section aria-labelledby="inv-title" className="min-w-0">
+          <SectionHead id="inv-title" title="Invoices" to="/user/invoices" />
+          {invoices.status === "loading" && <Skeleton className="h-32 w-full !rounded-card" />}
+          {invoices.status === "error" && (
+            <Card tone="muted" className="text-sm text-ink-2">Could not load invoices. <button type="button" onClick={loadInvoices} className="font-medium text-brand hover:underline cursor-pointer">Try again</button></Card>
+          )}
+          {invoices.status === "ready" && invoiceRows.length === 0 && (
+            <EmptyState icon={FileText} title="No invoices yet" description="They appear after a service is completed." className="py-8" />
+          )}
+          {invoiceRows.length > 0 && (
+            <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+              {invoiceRows.map((inv) => {
+                const isDue = due.includes(inv);
+                return (
+                  <li key={inv._id}>
+                    <Link to="/user/invoices" className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-surface-2">
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-ink">{inv.providerId?.businessName || inv.providerId?.name || "Service provider"}</span>
+                        <span className="tnum block text-xs text-ink-3">{shortDate(inv.createdAt)}</span>
+                      </span>
+                      <span className="flex flex-col items-end gap-1">
+                        <span className="tnum text-sm font-semibold text-ink">{inr(inv.grandTotal)}</span>
+                        <Badge tone={isDue ? "warning" : inv.paymentStatus === "paid" ? "success" : "neutral"}>{isDue ? "Payment due" : inv.paymentStatus === "paid" ? "Paid" : "Unpaid"}</Badge>
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Activity + recently viewed */}
+      <div className="grid gap-8 lg:grid-cols-2">
+        <section aria-labelledby="activity-title" className="min-w-0">
+          <SectionHead id="activity-title" title="Recent activity" to="/user/notifications" />
+          {activity.status === "loading" && <Skeleton className="h-32 w-full !rounded-card" />}
+          {activity.status === "error" && (
+            <Card tone="muted" className="text-sm text-ink-2">Could not load activity. <button type="button" onClick={loadActivity} className="font-medium text-brand hover:underline cursor-pointer">Try again</button></Card>
+          )}
+          {activity.status === "ready" && activity.items.length === 0 && (
+            <EmptyState icon={Bell} title="No activity yet" description="Booking updates and payment receipts will appear here." className="py-8" />
+          )}
+          {activity.items.length > 0 && (
+            <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+              {activity.items.map((n) => (
+                <li key={n._id}>
+                  <Link to={n.actionUrl?.startsWith("/user") ? n.actionUrl : "/user/notifications"} className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-2">
+                    <span aria-hidden="true" className={`mt-2 size-2 shrink-0 rounded-full ${n.isRead ? "bg-line-strong" : "bg-brand-solid"}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className={`block truncate text-sm text-ink ${n.isRead ? "" : "font-semibold"}`}>{n.title}</span>
+                      <span className="block truncate text-sm text-ink-3">{n.message}</span>
+                    </span>
+                    <time className="shrink-0 text-xs text-ink-3" dateTime={n.createdAt}>{shortDate(n.createdAt)}</time>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="recent-title" className="min-w-0">
+          <div className="mb-3 flex items-center justify-between gap-4">
             <h2 id="recent-title" className="font-display text-h3 font-semibold text-ink">Recently viewed</h2>
             {recent.length > 0 && (
               <button type="button" onClick={() => { clearRecentlyViewed(); setRecent([]); }} className="text-sm text-ink-3 hover:text-ink hover:underline cursor-pointer">Clear</button>
@@ -172,14 +303,29 @@ const Home = () => {
         </section>
       </div>
 
+      {/* Saved providers */}
+      {favorites.length > 0 && (
+        <section aria-labelledby="fav-title">
+          <SectionHead id="fav-title" title="Saved providers" to="/user/profile" linkLabel="Manage" />
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {favorites.map((f) => (
+              <li key={f.favoriteId || f.provider?.id}>
+                <Link to="/user/profile" className="flex items-center gap-3 rounded-card border border-line bg-surface p-3 transition-colors hover:border-line-strong hover:bg-surface-2">
+                  <Heart size={18} className="shrink-0 fill-danger text-danger" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-ink">{f.provider?.businessName || f.provider?.name}</span>
+                    <span className="block truncate text-sm text-ink-3">{f.provider?.businessAddress?.city || "Service provider"}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Categories */}
       <section aria-labelledby="cat-title">
-        <div className="mb-4 flex items-end justify-between gap-4">
-          <h2 id="cat-title" className="font-display text-h2 font-semibold text-ink">Browse by service</h2>
-          <Link to="/user/services" className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-brand hover:underline">
-            All services <ArrowRight size={14} aria-hidden="true" />
-          </Link>
-        </div>
+        <SectionHead id="cat-title" title="Browse by service" to="/user/services" linkLabel="All services" />
 
         {categories.status === "loading" && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-busy="true">
@@ -214,27 +360,6 @@ const Home = () => {
           </ul>
         )}
       </section>
-
-      {/* Favourites */}
-      {favorites.length > 0 && (
-        <section aria-labelledby="fav-title">
-          <div className="mb-3 flex items-end justify-between gap-4">
-            <h2 id="fav-title" className="font-display text-h3 font-semibold text-ink">Saved providers</h2>
-            <Link to="/user/profile" className="text-sm font-medium text-brand hover:underline">Manage</Link>
-          </div>
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {favorites.map((f) => (
-              <li key={f.provider?.id} className="flex items-center gap-3 rounded-card border border-line bg-surface p-3">
-                <Heart size={18} className="shrink-0 fill-danger text-danger" aria-hidden="true" />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium text-ink">{f.provider?.businessName || f.provider?.name}</span>
-                  <span className="block truncate text-sm text-ink-3">{f.provider?.businessAddress?.city || "Service provider"}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </div>
   );
 };

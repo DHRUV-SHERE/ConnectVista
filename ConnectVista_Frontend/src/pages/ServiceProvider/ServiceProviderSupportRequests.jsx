@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, memo } from 'react';
 import { Eye, Trash2, Plus, AlertCircle, Clock, CheckCircle, Flag, LifeBuoy, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supportService } from '../../services/supportService';
+import { useModal } from '../../contexts/ModalContext';
 import NeedSupportModal from '../../components/NeedSupportModal';
 import { Button, Select, Badge, Modal, Skeleton, EmptyState, PageHeader, Card } from '../../components/ui';
 
@@ -51,6 +52,7 @@ const Detail = ({ label, children }) => (
 );
 
 const ProviderSupportRequests = () => {
+  const { confirm } = useModal();
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -95,7 +97,8 @@ const ProviderSupportRequests = () => {
   }, []);
 
   const handleDelete = useCallback(async (id) => {
-    if (!window.confirm('Are you sure you want to delete this support request?')) return;
+    const ok = await confirm('Delete support request', 'This withdraws your request. You cannot undo this.', 'danger', 'Delete');
+    if (!ok) return;
     try {
       const response = await supportService.deleteMyRequest(id);
       if (response.success) {
@@ -105,7 +108,7 @@ const ProviderSupportRequests = () => {
     } catch {
       toast.error('This request can no longer be withdrawn');
     }
-  }, [fetchRequests]);
+  }, [fetchRequests, confirm]);
 
   const totalPages = Math.ceil(total / limit);
   const filtered = statusFilter || priorityFilter;
@@ -113,9 +116,9 @@ const ProviderSupportRequests = () => {
   return (
     <div>
       <PageHeader
-        title="My Support Requests"
-        description="View and manage your support requests"
-        actions={<Button iconLeft={<Plus size={18} />} onClick={() => setShowSupportModal(true)}>New Request</Button>}
+        title="Support requests"
+        description="Track the help requests you have sent to our team."
+        actions={<Button iconLeft={<Plus size={18} />} onClick={() => setShowSupportModal(true)}>New request</Button>}
       />
 
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">

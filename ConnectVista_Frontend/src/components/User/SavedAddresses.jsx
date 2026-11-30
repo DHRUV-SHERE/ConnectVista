@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, MapPin, Plus, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { accountAPI } from "../../services/accountAPI";
-import { Badge, Button, EmptyState, Input, Skeleton } from "../ui";
+import { Badge, Button, EmptyState, Input, Modal, Skeleton } from "../ui";
 
 const EMPTY = { label: "Home", street: "", city: "", state: "", pinCode: "" };
 
@@ -12,6 +12,7 @@ export default function SavedAddresses() {
   const [form, setForm] = useState(null); // null = closed, otherwise the draft ({_id?} when editing)
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState(null);
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, status: "loading" }));
@@ -76,7 +77,7 @@ export default function SavedAddresses() {
             <div className="flex gap-1">
               {!a.isDefault && <Button size="sm" variant="ghost" onClick={() => act(() => accountAPI.updateAddress(a._id, { isDefault: true }), "Default address updated")}>Make default</Button>}
               <Button size="sm" variant="ghost" onClick={() => { setForm(a); setErrors({}); }}>Edit</Button>
-              <Button size="sm" variant="ghost" className="text-danger" aria-label={`Delete ${a.label}`} onClick={() => act(() => accountAPI.deleteAddress(a._id), "Address removed")}><Trash2 size={16} aria-hidden="true" /></Button>
+              <Button size="sm" variant="ghost" className="text-danger" aria-label={`Delete ${a.label}`} onClick={() => setRemoving(a)}><Trash2 size={16} aria-hidden="true" /></Button>
             </div>
           </li>
         ))}
@@ -99,6 +100,14 @@ export default function SavedAddresses() {
           Add address
         </Button>
       )}
+      <Modal
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        size="sm"
+        title="Delete this address?"
+        description={removing ? `${removing.label}: ${[removing.street, removing.city].filter(Boolean).join(", ")}` : undefined}
+        footer={<><Button variant="secondary" onClick={() => setRemoving(null)}>Keep</Button><Button variant="danger" onClick={() => { const a = removing; setRemoving(null); act(() => accountAPI.deleteAddress(a._id), "Address removed"); }}>Delete</Button></>}
+      />
     </div>
   );
 }

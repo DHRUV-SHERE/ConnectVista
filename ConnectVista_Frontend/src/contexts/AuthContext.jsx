@@ -22,6 +22,13 @@ export const AuthProvider = ({ children }) => {
   // Check if user is logged in on mount
   useEffect(() => {
     const checkAuth = async () => {
+      // "Remember me" unchecked at login: the session lasts only for this browser session
+      try {
+        if (localStorage.getItem("rememberMe") === "false" && !sessionStorage.getItem("cvSession")) {
+          ["accessToken", "token", "user", "rememberMe"].forEach((k) => localStorage.removeItem(k));
+        }
+      } catch { /* storage unavailable */ }
+
       const token = localStorage.getItem("accessToken");
       const storedUser = localStorage.getItem("user");
 

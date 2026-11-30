@@ -1,3 +1,4 @@
+import SEO from "../../components/SEO";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, CreditCard, Download, Eye, FileText, Search } from "lucide-react";
@@ -111,6 +112,7 @@ const UserInvoices = () => {
 
   return (
     <div className="container-page max-w-5xl py-6 sm:py-10">
+      <SEO title="Invoices" noindex />
       <PageHeader title="Invoices" description="Receipts for your completed services. Pay online invoices right here." />
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
@@ -179,9 +181,9 @@ const UserInvoices = () => {
               <tbody className="divide-y divide-line">
                 {visible.map((inv) => (
                   <tr key={inv._id} className="hover:bg-surface-2/60">
-                    <td className="tnum px-4 py-3 text-ink-2">{inv.invoiceNumber}</td>
+                    <td className="tnum whitespace-nowrap px-4 py-3 text-ink-2">{inv.invoiceNumber}</td>
                     <td className="px-4 py-3"><span className="block font-medium text-ink">{inv.providerId?.businessName || inv.providerId?.name}</span><span className="text-ink-3">{inv.bookingId?.serviceId?.name || "Service"}</span></td>
-                    <td className="tnum px-4 py-3 text-ink-2">{fmt(inv.createdAt)}</td>
+                    <td className="tnum whitespace-nowrap px-4 py-3 text-ink-2">{fmt(inv.createdAt)}</td>
                     <td className="px-4 py-3"><Badge tone={inv.paymentMethod === "online" ? "brand" : "neutral"} className="capitalize">{inv.paymentMethod}</Badge></td>
                     <td className="px-4 py-3"><Badge tone={PAY_TONE[inv.paymentStatus] || "neutral"} dot className="capitalize">{inv.paymentStatus === "pending" ? "Unpaid" : inv.paymentStatus}</Badge></td>
                     <td className="tnum px-4 py-3 text-right font-semibold text-ink">{inr(inv.grandTotal)}</td>

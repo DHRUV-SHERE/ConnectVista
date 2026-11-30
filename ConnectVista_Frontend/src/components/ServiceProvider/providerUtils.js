@@ -43,3 +43,13 @@ export const formatMinutes = (m) => {
   const h = m / 60;
   return h < 24 ? `${+h.toFixed(1)} h` : `${+(h / 24).toFixed(1)} d`;
 };
+
+/** Client-side mirror of the backend bank-details rules. Returns { field: message } (empty when valid). */
+export const validateBank = (b = {}) => {
+  const e = {};
+  if (!String(b.accountHolder || '').trim()) e.accountHolder = 'Enter the account holder name.';
+  if (!String(b.bankName || '').trim()) e.bankName = 'Enter the bank name.';
+  if (!/^\d{6,20}$/.test(String(b.accountNumber || '').trim())) e.accountNumber = 'Account number must be 6 to 20 digits.';
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(b.ifscCode || '').trim().toUpperCase())) e.ifscCode = 'IFSC must be 11 characters, e.g. HDFC0001234.';
+  return e;
+};

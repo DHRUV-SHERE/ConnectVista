@@ -11,11 +11,11 @@ import Skeleton from './Skeleton';
  */
 export default function StatCard({ label, value, hint, icon: Icon, trend, loading = false, className }) {
   return (
-    <div className={cx('rounded-card border border-line bg-surface p-5 shadow-xs', className)}>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-ink-2">{label}</p>
+    <div className={cx('min-w-0 rounded-card border border-line bg-surface p-5 shadow-xs max-sm:p-3.5', className)}>
+      <div className="flex items-start justify-between gap-2 sm:items-center sm:gap-3">
+        <p className="min-w-0 text-sm font-medium text-ink-2">{label}</p>
         {Icon && (
-          <span className="grid size-9 place-items-center rounded-control bg-brand-soft text-brand">
+          <span className="grid size-9 shrink-0 place-items-center rounded-control bg-brand-soft text-brand max-sm:size-8">
             <Icon size={18} aria-hidden="true" />
           </span>
         )}
@@ -23,7 +23,7 @@ export default function StatCard({ label, value, hint, icon: Icon, trend, loadin
       {loading ? (
         <Skeleton className="mt-3 h-8 w-24" />
       ) : (
-        <p className="tnum mt-2 font-display text-3xl font-semibold tracking-tight text-ink">{value}</p>
+        <p className="tnum mt-2 font-display text-3xl font-semibold max-sm:text-2xl tracking-tight text-ink">{value}</p>
       )}
       <div className="mt-1.5 flex items-center gap-2 text-sm text-ink-3">
         {trend != null && !loading && (
