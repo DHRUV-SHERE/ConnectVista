@@ -18,6 +18,7 @@ export default function ProviderMap({ providers, userLocation, onSelect, selecte
   // Create the map once.
   useEffect(() => {
     let cancelled = false;
+    let ro = null;
     const center = userLocation ? [userLocation.lat, userLocation.lng] : [23.0225, 72.5714];
     Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")])
       .then(([mod]) => {
@@ -29,11 +30,16 @@ export default function ProviderMap({ providers, userLocation, onSelect, selecte
           maxZoom: 19,
         }).addTo(map);
         ctx.current = { L, map, layer: L.layerGroup().addTo(map) };
+        if (typeof ResizeObserver !== "undefined") {
+          ro = new ResizeObserver(() => map.invalidateSize());
+          ro.observe(el.current);
+        }
         setReady(true);
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => {
       cancelled = true;
+      ro?.disconnect();
       ctx.current.map?.remove();
       ctx.current = { L: null, map: null, layer: null };
     };
@@ -90,7 +96,7 @@ export default function ProviderMap({ providers, userLocation, onSelect, selecte
           The map could not be loaded. Switch to list view to keep browsing.
         </p>
       )}
-      <div className="pointer-events-none absolute left-3 top-3 z-[400] flex flex-col gap-1.5 rounded-control border border-line bg-surface/95 px-3 py-2 text-xs text-ink-2 shadow-sm">
+      <div className="pointer-events-none absolute bottom-7 left-3 z-[400] flex flex-col gap-1.5 rounded-control border border-line bg-surface/95 px-3 py-2 text-xs text-ink-2 shadow-sm">
         <span className="flex items-center gap-2"><Crosshair size={12} className="text-danger" aria-hidden="true" />You</span>
         <span className="flex items-center gap-2"><span className="size-2.5 rounded-full bg-brand-solid" />Available</span>
         <span className="flex items-center gap-2"><span className="size-2.5 rounded-full bg-warning" />Busy</span>

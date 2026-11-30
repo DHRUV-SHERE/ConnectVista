@@ -130,7 +130,7 @@ const getServicesWithPriceRange = async (req, res) => {
 
     // Combine categories with price data - match by name instead of id
     const servicesWithPrices = categories.map(category => {
-      const priceData = priceMap[category.name] || { minPrice: 0, maxPrice: 0, providerCount: 0 };
+      const priceData = priceMap[category.id] || priceMap[category.name] || { minPrice: 0, maxPrice: 0, providerCount: 0 };
 
       // Format price range
       let formattedPrice = 'Prices vary';

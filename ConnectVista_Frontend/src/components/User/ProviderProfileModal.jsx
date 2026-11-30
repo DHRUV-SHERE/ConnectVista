@@ -5,6 +5,7 @@ import { Badge, Button, EmptyState, Modal, Skeleton, Tabs } from "../ui";
 import ReportModal from "../Common/ReportModal";
 import Stars from "./Stars";
 import { inr } from "./bookingStatus";
+import { serviceLabel } from "./serviceLabel";
 
 const TABS = [
   { id: "about", label: "About" },
@@ -129,7 +130,7 @@ export default function ProviderProfileModal({ provider, onClose, onBook, isFavo
             {services && (
               <Section title="Services offered">
                 <div className="flex flex-wrap gap-2">
-                  {services.mainService && <Badge tone="brand">{services.mainService}</Badge>}
+                  {services.mainService && <Badge tone="brand">{serviceLabel(services.mainService)}</Badge>}
                   {(services.subServices || []).map((s, i) => <Badge key={i}>{s}</Badge>)}
                 </div>
                 {services.minPrice != null && (

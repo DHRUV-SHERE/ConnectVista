@@ -5,6 +5,7 @@ import { accountAPI } from "../../services/accountAPI";
 import toast from "react-hot-toast";
 import { serviceAPI } from "../../services/serviceAPI";
 import { sendNewBookingEmail } from "../../services/emailService";
+import { serviceLabel } from "../../components/User/serviceLabel";
 import { Modal, Button, Input, Textarea, Select, Badge } from "../../components/ui";
 
 // Time slots in 24-hour format for the API
@@ -53,7 +54,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
 
   const services = provider.services || provider.serviceDetails?.subServices || [];
   const mainService = provider.serviceDetails?.mainService || provider.mainService || "";
-  const mainServiceName = typeof mainService === "string" ? mainService : mainService?.name || "";
+  const mainServiceName = serviceLabel(mainService);
 
   const set = (key) => (e) => {
     setBookingData((d) => ({ ...d, [key]: e.target.value }));

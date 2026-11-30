@@ -7,6 +7,7 @@ import { useSocket } from "../../contexts/SocketContext";
 import { serviceAPI } from "../../services/serviceAPI";
 import { invoiceAPI } from "../../services/invoiceAPI";
 import { Badge, Button, Card, EmptyState, Input, Skeleton, StatCard } from "../../components/ui";
+import { useUserLocation } from "../../components/User/hooks";
 import { iconForCategory } from "../../components/User/categoryIcon";
 import { getRecentlyViewed, clearRecentlyViewed } from "../../components/User/recentlyViewed";
 import { ACTIVE_STATUSES, formatDate, formatTime, inr, statusInfo } from "../../components/User/bookingStatus";
@@ -29,6 +30,7 @@ const Home = () => {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
   const { unreadCount, subscribe } = useSocket();
+  const { location } = useUserLocation();
   const [query, setQuery] = useState("");
 
   const [categories, setCategories] = useState({ status: "loading", items: [] });
@@ -39,14 +41,15 @@ const Home = () => {
   const [recent, setRecent] = useState(() => getRecentlyViewed());
 
   const loadCategories = useCallback(async () => {
+    if (!location) return; // nearby counts need the user's position (a default area is used when permission is denied)
     setCategories((c) => ({ ...c, status: "loading" }));
     try {
-      const res = await serviceAPI.getSeekerServices({});
+      const res = await serviceAPI.getSeekerServices({ lat: location.lat, lng: location.lng });
       setCategories({ status: res.success ? "ready" : "error", items: res.data || [] });
     } catch {
       setCategories({ status: "error", items: [] });
     }
-  }, []);
+  }, [location]);
 
   const loadBookings = useCallback(() => {
     serviceAPI
