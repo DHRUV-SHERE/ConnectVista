@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { Check, ListPlus, X } from 'lucide-react';
+import { Check, Eye, ListPlus, X } from 'lucide-react';
 import { Button, Modal, PageHeader, Tabs, Textarea } from '../components/ui';
 import DataTable from '../components/DataTable';
 import StatusBadge from '../components/StatusBadge';
@@ -16,6 +16,7 @@ export default function ServiceRequests() {
   const [target, setTarget] = useState(null); // { row, status }
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState(null);
 
   const list = useServerList(getServiceRequests, { status: tab });
   const counts = list.body?.counts || {};
@@ -67,7 +68,9 @@ export default function ServiceRequests() {
         rowKey="_id"
         searchPlaceholder="Search requested service"
         exportName="service-requests"
+        onRowClick={setViewing}
         rowActions={(r) => [
+          { label: 'View details', icon: Eye, onClick: () => setViewing(r) },
           { label: 'Approve', icon: Check, hidden: r.customService?.status === 'approved', onClick: () => ask(r, 'approved') },
           { label: 'Reject', icon: X, tone: 'danger', hidden: r.customService?.status === 'rejected', onClick: () => ask(r, 'rejected') },
         ]}
@@ -75,6 +78,32 @@ export default function ServiceRequests() {
         emptyTitle="No requests"
         emptyDescription="Custom services requested by providers will appear here."
       />
+
+      <Modal open={!!viewing} onClose={() => setViewing(null)} title={viewing?.customService?.name || 'Service request'} description={viewing ? provider(viewing) : ''}
+        footer={viewing && viewing.customService?.status === 'pending' ? (
+          <>
+            <Button variant="danger-soft" onClick={() => { ask(viewing, 'rejected'); setViewing(null); }}>Reject</Button>
+            <Button onClick={() => { ask(viewing, 'approved'); setViewing(null); }}>Approve</Button>
+          </>
+        ) : undefined}>
+        {viewing && (
+          <dl className="text-sm">
+            {[
+              ['Status', titleCase(viewing.customService?.status)],
+              ['Provider contact', viewing.providerId?.userId?.email],
+              ['Price range', `₹${viewing.minPrice ?? 0} - ₹${viewing.maxPrice ?? 0}`],
+              ['Requested', formatDate(viewing.createdAt)],
+              ['Reviewed', viewing.customService?.reviewedAt ? formatDate(viewing.customService.reviewedAt) : null],
+              ['Review note', viewing.customService?.reviewNote],
+            ].map(([k, v]) => (
+              <div key={k} className="flex items-baseline justify-between gap-4 border-b border-line py-2 last:border-0">
+                <dt className="text-ink-3">{k}</dt>
+                <dd className="min-w-0 break-words text-right text-ink">{v || '-'}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Modal>
 
       <Modal
         open={!!target}

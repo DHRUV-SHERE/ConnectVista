@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Columns3, Download, Search, SearchX, X } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { Button, EmptyState, Skeleton, cx } from './ui';
 import RowMenu from './RowMenu';
 import { downloadCsv } from '../lib/csv';
@@ -16,8 +17,9 @@ const textOf = (v) => (v == null ? '' : typeof v === 'object' ? '' : String(v));
  * Client mode (default): `data` is the full list; sort / search / paging happen here.
  * Server mode: pass `server` (see useServerList().tableProps). `data` is the current page only;
  *   search, paging and page size are reported through callbacks. Column sorting is disabled
- *   (the admin API has no sort params) and CSV export covers the visible page.
- *   server = { total, page, pageSize, query, onPageChange(p), onPageSizeChange(n), onQueryChange(q) }
+ *   (the admin API has no sort params). CSV export covers every row matching the current search and
+ *   filters when `server.fetchAll()` is provided (useServerList does), otherwise the visible page.
+ *   server = { total, page, pageSize, query, onPageChange(p), onPageSizeChange(n), onQueryChange(q), fetchAll?() }
  *
  * columns: [{
  *   key, header,
@@ -148,12 +150,25 @@ export default function DataTable({
   });
   const selectedRows = data.filter((r, i) => selected.has(getKey(r, i)));
 
-  const exportCsv = () => {
+  const [exporting, setExporting] = useState(false);
+  const exportCsv = async () => {
     const cols = visibleCols.map((c) => ({
       header: typeof c.header === 'string' ? c.header : c.key,
       value: (r) => (c.csv ? c.csv(r) : textOf(get(c, r))),
     }));
-    downloadCsv(`${exportName || 'export'}-${new Date().toISOString().slice(0, 10)}`, cols, sorted);
+    let source = sorted;
+    if (server?.fetchAll) {
+      setExporting(true);
+      try {
+        source = await server.fetchAll();
+      } catch {
+        toast.error('Could not export all rows. Please try again.');
+        setExporting(false);
+        return;
+      }
+      setExporting(false);
+    }
+    downloadCsv(`${exportName || 'export'}-${new Date().toISOString().slice(0, 10)}`, cols, source);
   };
 
   const showToolbar = searchable || filters || exportName || columns.length > 4;
@@ -211,8 +226,8 @@ export default function DataTable({
               </div>
             )}
             {exportName && (
-              <Button variant="secondary" size="sm" iconLeft={<Download size={15} />} onClick={exportCsv} disabled={loading || !sorted.length}>
-                <span className="hidden sm:inline">{server ? 'Export page' : 'Export CSV'}</span><span className="sm:hidden">CSV</span>
+              <Button variant="secondary" size="sm" iconLeft={<Download size={15} />} onClick={exportCsv} loading={exporting} disabled={loading || !sorted.length}>
+                <span className="hidden sm:inline">{server && !server.fetchAll ? 'Export page' : 'Export CSV'}</span><span className="sm:hidden">CSV</span>
               </Button>
             )}
           </div>

@@ -5,8 +5,10 @@ import { adminLogin, getErrorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { Button, Input } from '../components/ui';
 import ThemeToggle from '../components/ThemeToggle';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export default function Login() {
+  useDocumentTitle('Sign in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);

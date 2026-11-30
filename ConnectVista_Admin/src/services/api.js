@@ -93,6 +93,7 @@ export const deleteAdminService = (id) => API.delete(`/admin/services/${id}`);
 // Admin notification feed
 export const getAdminNotifications = (params) => API.get('/admin/notifications', { params });
 export const markNotificationRead = (id) => API.patch(`/notifications/${id}/read`);
+export const markAllNotificationsRead = () => API.patch('/notifications/read-all');
 
 // Subscriptions (admin)
 export const getSubscriptions = (params) => API.get('/subscriptions/all', { params });

@@ -1,11 +1,13 @@
+import { Link } from 'react-router-dom';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import { cx } from './cx';
 import Skeleton from './Skeleton';
 
-/** StatCard - a single KPI. icon = lucide component; trend = percent (optional). */
-export default function StatCard({ label, value, hint, icon: Icon, trend, loading = false, className }) {
+/** StatCard - a single KPI. icon = lucide component; trend = percent (optional); to = optional in-app link (whole card). */
+export default function StatCard({ label, value, hint, icon: Icon, trend, loading = false, to, className }) {
+  const Root = to ? Link : 'div';
   return (
-    <div className={cx('rounded-card border border-line bg-surface p-4', className)}>
+    <Root {...(to ? { to } : {})} className={cx('block rounded-card border border-line bg-surface p-4', to && 'transition-colors hover:border-brand/50 hover:bg-surface-2/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20', className)}>
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-ink-2">{label}</p>
         {Icon && (
@@ -30,6 +32,6 @@ export default function StatCard({ label, value, hint, icon: Icon, trend, loadin
           {hint && <span>{hint}</span>}
         </div>
       )}
-    </div>
+    </Root>
   );
 }
