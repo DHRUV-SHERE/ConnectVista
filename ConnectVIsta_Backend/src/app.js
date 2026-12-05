@@ -27,6 +27,14 @@ app.use(requestId);
 // Lightweight liveness probe for Render (no DB hit)
 app.get('/healthz', (req, res) => res.status(200).send('ok'));
 
+// Keep-alive ping for an external cron (e.g. cron-job.org every 10 min) so the
+// Render free instance never idles out. GET and HEAD, no DB hit, tiny body, never cached.
+app.all('/api/keepalive', (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).set('Allow', 'GET, HEAD').end();
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({ status: 'alive', uptime: Math.round(process.uptime()), timestamp: new Date().toISOString() });
+});
+
 const DB_STATES = ['disconnected', 'connected', 'connecting', 'disconnecting'];
 app.get('/api/health', (req, res) => {
   const state = mongoose.connection.readyState;
@@ -65,7 +73,7 @@ if (process.env.NODE_ENV !== 'test') {
   app.use(
     morgan(process.env.NODE_ENV === 'production' ? ':id :remote-addr ":method :url" :status :res[content-length] - :response-time ms' : ':id :method :url :status :response-time ms', {
       stream: { write: (msg) => logger.info(msg.trim()) },
-      skip: (req) => req.path === '/healthz' || req.path === '/api/health'
+      skip: (req) => req.path === '/healthz' || req.path === '/api/health' || req.path === '/api/keepalive'
     })
   );
 }
