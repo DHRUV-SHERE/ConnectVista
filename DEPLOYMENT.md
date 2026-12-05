@@ -49,7 +49,7 @@ After the first deploy, note the URL, e.g. `https://connectvista-backend.onrende
 ### Cold starts and keep-alive
 Render free web services sleep after about 15 minutes without traffic; the next request takes roughly 30-60 s to wake. Options:
 - Upgrade to the Starter plan (always on).
-- Free workaround: create a free monitor at uptimerobot.com (HTTP(s), every 5 minutes) pointing at `https://<service>.onrender.com/api/health` (or `/healthz`). Note that free instances have a monthly hour limit, so this keeps one service awake but may exhaust the allowance.
+- Free workaround: create a cron job at cron-job.org (GET, every 10 minutes) pointing at `https://<service>.onrender.com/api/keepalive`. It returns 200 `{"status":"alive"}`, skips the database, the rate limiter and the request log. UptimeRobot works the same way. Note that free instances have a monthly hour limit, so this keeps one service awake but may exhaust the allowance.
 - The frontend already shows loading states; consider a "waking up the server" toast on the first slow request.
 
 ## 3. Frontend on Vercel
