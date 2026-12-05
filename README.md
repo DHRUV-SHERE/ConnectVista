@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
 <body>
-    <img src="https://github.com/user-attachments/assets/f827a7bd-e918-4205-a6f0-bf38ee06bfba" alt="Logo ConnectVista" width="150" height="150">    
+    <img src="https://github.com/user-attachments/assets/9e4eae45-12c3-4fc4-b6ea-b1216b0864a1" alt="Logo ConnectVista" width="150" height="150">    
 
    <h1>🌐 ConnectVista — Smart Service Provider & Service Seeker Platform</h1>
    <p>
